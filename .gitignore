@@ -1,0 +1,21 @@
+# editors
+*.swp
+*~
+.vscode/
+
+# python (if you use it for viewer)
+.venv
+__pycache__/
+
+# build output
+build*
+*.o
+*.elf
+*.bin
+*.hex
+*.log
+CMakeFiles/
+
+# OS junk
+.DS_Store
+Thumbs.db
