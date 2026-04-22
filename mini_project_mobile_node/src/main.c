@@ -8,6 +8,7 @@
 #include <zephyr/bluetooth/services/nus.h>
 #include <zephyr/drivers/gpio.h>
 #include <string.h>
+#include <stdbool.h>
 
 #define STACKSIZE 1024
 #define PRIORITY 7
@@ -16,12 +17,17 @@
 #define AGGREGATION_TIME_MS 500 // How often to send data
 #define RSSI_NO_SIGNAL -128
 
-/* Heartbeat LED setup */
-#define HEARTBEAT_NODE DT_ALIAS(led0)
+#define NUM_KNOWN_NODES (sizeof(static_nodes) / sizeof(static_nodes[0]))
 
-/* Device information */
 #define DEVICE_NAME "Mobile JKS"
 #define DEVICE_NAME_LEN (sizeof(DEVICE_NAME) - 1)
+
+#define MN_RSSI_ID "JKSRSSI"
+#define PACKET_ID_LEN      7
+#define PACKET_TOTAL_LEN   (PACKET_ID_LEN + NUM_KNOWN_NODES)
+
+/* Heartbeat LED setup */
+#define HEARTBEAT_NODE DT_ALIAS(led0)
 
 struct static_node {
     const char *name;
@@ -46,8 +52,6 @@ static const struct static_node static_nodes[] = {
     {"4011-M", "F7:3B:46:A8:D7:2C", 49247, 52925}
 };
 
-#define NUM_KNOWN_NODES (sizeof(static_nodes) / sizeof(static_nodes[0]))
-
 struct scan_payload {
     int8_t rssis[NUM_KNOWN_NODES];
 };
@@ -66,6 +70,7 @@ static const struct bt_data sd[] = {
 static const struct gpio_dt_spec hb = GPIO_DT_SPEC_GET(HEARTBEAT_NODE, gpios);
 
 static struct bt_conn *current_conn;
+static bool adv_restart_pending;
 
 K_MSGQ_DEFINE(rssi_msgq, sizeof(struct scan_payload), 10, 4);
 
@@ -117,7 +122,12 @@ void nus_sender_thread_fn(void)
         // Wait forever until a payload is pushed to the queue
         k_msgq_get(&rssi_msgq, &rx_data, K_FOREVER);
 
-        err = bt_nus_send(NULL, (uint8_t *)rx_data.rssis, NUM_KNOWN_NODES);
+        // Build the 20-byte packet: 7-byte identifier + 13 RSSI bytes
+        uint8_t packet[PACKET_TOTAL_LEN];
+        memcpy(&packet[0],            MN_RSSI_ID,    PACKET_ID_LEN);
+        memcpy(&packet[PACKET_ID_LEN], rx_data.rssis, NUM_KNOWN_NODES);
+
+        err = bt_nus_send(NULL, packet, PACKET_TOTAL_LEN);
 
         if (err && err != -ENOTCONN && err != -EAGAIN) {
             printk("Failed to send NUS data (err %d)\n", err);
@@ -129,28 +139,68 @@ K_THREAD_DEFINE(nus_sender_id, STACKSIZE, nus_sender_thread_fn, NULL, NULL, NULL
         PRIORITY, 0, 0);
 
 
+static int start_mobile_advertising(void)
+{
+    int err = bt_le_adv_start(BT_LE_ADV_CONN_FAST_1,
+                              ad, ARRAY_SIZE(ad),
+                              sd, ARRAY_SIZE(sd));
+
+    if (err == -EALREADY) {
+        printk("Advertising already running\n");
+        return 0;
+    }
+
+    if (err) {
+        printk("Failed to start advertising (err %d)\n", err);
+    } else {
+        printk("Advertising started\n");
+    }
+
+    return err;
+}
+
 static void connected(struct bt_conn *conn, uint8_t err)
 {
     if (err) {
         printk("Connection failed (err %u)\n", err);
         return;
     }
+
     current_conn = bt_conn_ref(conn);
+    adv_restart_pending = false;
     printk("Connected to Base Node!\n");
 }
 
 static void disconnected(struct bt_conn *conn, uint8_t reason)
 {
     printk("Disconnected (reason %u)\n", reason);
+
     if (current_conn) {
         bt_conn_unref(current_conn);
         current_conn = NULL;
     }
+
+    adv_restart_pending = true;
+    printk("Will restart advertising when connection object is recycled\n");
+}
+
+static void recycled(void)
+{
+    if (!adv_restart_pending || current_conn) {
+        return;
+    }
+
+    printk("Connection object recycled, restarting advertising...\n");
+
+    if (start_mobile_advertising() == 0) {
+        adv_restart_pending = false;
+    }
 }
 
 BT_CONN_CB_DEFINE(conn_callbacks) = {
-    .connected = connected,
+    .connected    = connected,
     .disconnected = disconnected,
+    .recycled     = recycled,
 };
 
 void scanner_thread_fn(void)
@@ -190,12 +240,10 @@ void scanner_thread_fn(void)
         return;
     }
 
-    err = bt_le_adv_start(BT_LE_ADV_CONN_FAST_1, ad, ARRAY_SIZE(ad), sd, ARRAY_SIZE(sd));
+    err = start_mobile_advertising();
     if (err) {
-        printk("Advertising failed to start (err %d)\n", err);
         return;
     }
-    printk("Advertising successfully started.\n");
 
     printk("Started scanning...\n");
 
