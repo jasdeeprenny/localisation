@@ -1,33 +1,52 @@
+/*
+ * Copyright (c) 2026
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Mini Project Mobile Node
+ *
+ * 
+ * 
+ * 
+ */
+
 #include <zephyr/kernel.h>
 #include <zephyr/sys/printk.h>
+#include <zephyr/drivers/gpio.h>
+#include <string.h>
+#include <stdbool.h>
+
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/hci.h>
 #include <zephyr/bluetooth/conn.h>
 #include <zephyr/bluetooth/uuid.h>
 #include <zephyr/bluetooth/gatt.h>
 #include <zephyr/bluetooth/services/nus.h>
-#include <zephyr/drivers/gpio.h>
-#include <string.h>
-#include <stdbool.h>
+
 
 #define STACKSIZE 1024
 #define PRIORITY 7
+
 #define SLEEP_TIME_MS 1000
 #define HEARTBEAT_TIME_MS (SLEEP_TIME_MS * 2)
-#define AGGREGATION_TIME_MS 500 // How often to send data
-#define RSSI_NO_SIGNAL -128
-
-#define NUM_KNOWN_NODES (sizeof(static_nodes) / sizeof(static_nodes[0]))
+#define AGGREGATION_TIME_MS 500
 
 #define DEVICE_NAME "Mobile JKS"
 #define DEVICE_NAME_LEN (sizeof(DEVICE_NAME) - 1)
+
+#define RSSI_NO_SIGNAL -128
 
 #define MN_RSSI_ID "JKSRSSI"
 #define PACKET_ID_LEN      7
 #define PACKET_TOTAL_LEN   (PACKET_ID_LEN + NUM_KNOWN_NODES)
 
-/* Heartbeat LED setup */
+#define NUM_KNOWN_NODES (sizeof(static_nodes) / sizeof(static_nodes[0]))
+
 #define HEARTBEAT_NODE DT_ALIAS(led0)
+
+/* ==========================================================================
+ * Static node table
+ * ========================================================================== */
 
 struct static_node {
     const char *name;

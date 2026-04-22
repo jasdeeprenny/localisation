@@ -1,18 +1,17 @@
 /*
- * Copyright (c) 2026 Sam Kwort
+ * Copyright (c) 2026
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * NUS Central Sample
+ * Mini Project Base Node
  *
- * Scans for a peripheral named "Mobile Node JKS" that also advertises the
- * NUS service UUID. Connects, discovers the NUS TX characteristic, subscribes
- * to notifications, and prints received data. A shell command sends data back.
+ * 
  */
 
 #include <zephyr/kernel.h>
 #include <zephyr/shell/shell.h>
 #include <zephyr/sys/printk.h>
+#include <zephyr/drivers/gpio.h>
 #include <string.h>
 
 #include <zephyr/bluetooth/bluetooth.h>
@@ -22,12 +21,27 @@
 #include <zephyr/bluetooth/services/nus.h>
 #include <zephyr/sys/byteorder.h>
 
+#define STACKSIZE 1024
+#define PRIORITY 7
+
+#define SLEEP_TIME_MS 1000
+#define HEARTBEAT_TIME_MS (SLEEP_TIME_MS * 2)
+
+#define RSSI_NO_SIGNAL -128
+
 #define MN_RSSI_ID "JKSRSSI"
 #define PACKET_ID_LEN      7
 #define PACKET_TOTAL_LEN   (PACKET_ID_LEN + NUM_KNOWN_NODES)
 
+#define NUM_KNOWN_NODES (sizeof(static_nodes) / sizeof(static_nodes[0]))
+
+#define HEARTBEAT_NODE DT_ALIAS(led0)
+
+static const struct gpio_dt_spec hb = GPIO_DT_SPEC_GET(HEARTBEAT_NODE, gpios);
+
+
 /* ==========================================================================
- * Static node table (used for labelling RSSI notifications)
+ * Static node table
  * ========================================================================== */
 
 struct static_node {
@@ -36,8 +50,6 @@ struct static_node {
     uint16_t major;
     uint16_t minor;
 };
-
-#define RSSI_NO_SIGNAL -128
 
 
 static const struct static_node static_nodes[] = {
@@ -55,8 +67,6 @@ static const struct static_node static_nodes[] = {
     {"4011-L", "EE:32:F7:28:FA:AC", 27564, 27589},
     {"4011-M", "F7:3B:46:A8:D7:2C", 49247, 52925}
 };
-
-#define NUM_KNOWN_NODES (sizeof(static_nodes) / sizeof(static_nodes[0]))
 
 /* ==========================================================================
  * State
@@ -262,8 +272,6 @@ static void discover_nus_rx(struct bt_conn *conn)
         printk("[GATT] RX discover failed (err %d)\n", err);
     }
 }
-
-//==========================================================================
 
 static void start_scan(void);
 
@@ -553,3 +561,22 @@ int main(void)
 
     return 0;
 }
+
+void heartbeat(void)
+{
+    if (!gpio_is_ready_dt(&hb)) {
+        return;
+    }
+
+    if (gpio_pin_configure_dt(&hb, GPIO_OUTPUT_ACTIVE) < 0) {
+        return;
+    }
+
+    while (1) {
+        gpio_pin_toggle_dt(&hb);
+        k_msleep(HEARTBEAT_TIME_MS);
+    }
+}
+
+K_THREAD_DEFINE(heartbeat_id, STACKSIZE, heartbeat, NULL, NULL, NULL,
+        PRIORITY, 0, 0);
