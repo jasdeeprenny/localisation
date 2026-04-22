@@ -1,3 +1,14 @@
+/* 
+ * Copyright (c) 2026
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Mini Project Base Node
+ *
+ * 
+ */
+
+
 #include <zephyr/kernel.h>
 #include <zephyr/sys/printk.h>
 #include <zephyr/shell/shell.h>
@@ -26,6 +37,10 @@
 #define HEARTBEAT_NODE DT_ALIAS(led0)
 static const struct gpio_dt_spec hb = GPIO_DT_SPEC_GET(HEARTBEAT_NODE, gpios);
 
+/* ==========================================================================
+ * Static node table
+ * ========================================================================== */
+
 struct static_node {
     const char *name;
     const char *mac_addr;
@@ -51,131 +66,26 @@ static const struct static_node static_nodes[] = {
     {"4011-M", "F7:3B:46:A8:D7:2C", 49247, 52925, 2.0f, 1.0f}
 };
 
-#define NUM_KNOWN_NODES (sizeof(static_nodes) / sizeof(static_nodes[0]))
-
-// app struct wrapping sys_dnode_t
-struct active_ibeacon_node {
-	sys_dnode_t link;
-	const struct static_node *metadata_entry;
-	float rssi_dist;
+struct rssi_values {
+    const int8_t rssis[NUM_KNOWN_NODES];
 };
 
-// define sys_dlist_t
-static sys_dlist_t active_ibeacons;
+struct calculated_values {
+    int8_t x;
+    int8_t y;
+    int8_t z;
+    int8_t velocity;
+};
 
-// store global table of ibeacon node instances for persistance
-static struct active_ibeacon_node ibeacon_nodes[NUM_KNOWN_NODES];
+struct json_data {
+    uint8_t* data 
+};
 
-// store global matrix A and vector b
-static float matrix_A[NUM_KNOWN_NODES - 1][2];
-static float vector_B[NUM_KNOWN_NODES - 1];
-static int matrix_A_rows;	// curr num of active/meaningful rows in A and b to use
+K_MSGQ_DEFINE(rssi_msgq, sizeof(struct rssi_values), 10, 4);
 
-static bool build_matrix_A(void);
+K_MSGQ_DEFINE(calculated_values_msgq, sizeof(struct calculated_values), 10, 4);
 
-/**
- * helper function converting raw rssi values -> distance values
- * 
- * Core model: RSSI = A - 10*n*log10(d) + noise(scenario)
- * Inverse: d = 10 ** ((A - RSSI) / (10*n))
-*/
-static void rssi_to_dist(const int8_t *rssi_array) {
-	for (int i = 0; i < NUM_KNOWN_NODES; i++) {
-		if (sys_dnode_is_linked(&ibeacon_nodes[i].link)) {
-			ibeacon_nodes[i].rssi_dist = powf(10.0f, (RSSI_A_VAL - (float)rssi_array[i]) / (10.0f * RSSI_N_VAL));
-			printk("rssi [%d] --> dist [%f]", rssi_array[i], ibeacon_nodes[i].rssi_dist);
-		}
-	}
-	return;
-}
-
-static void build_vector_b(void) {
-
-	// check if linked list is not empty (head node is not none)
-	struct active_ibeacon_node *ref;
-	if (sys_dlist_is_empty(&active_ibeacons)) {
-		printk("No ibeacon nodes added\n");
-		return;
-	}
-	ref = SYS_DLIST_PEEK_HEAD_CONTAINER(&active_ibeacons, ref, link);	// used as reference beacon in calcs
-
-	struct active_ibeacon_node *node;	// iteration variable
-	int index = 0;
-	SYS_DLIST_FOR_EACH_CONTAINER(&active_ibeacons, node, link) {
-		if (node == ref) {
-			continue;	// don't include referece beacon in matrix
-		}
-
-		float ri = node->rssi_dist;
-		float rk = ref->rssi_dist;
-		float xi = node->metadata_entry->x;
-		float yi = node->metadata_entry->y;
-		float xk = ref->metadata_entry->x;
-		float yk = ref->metadata_entry->y;
-
-		vector_B[index] =
-			(ri * ri)
-			- (rk * rk)
-			- (xi * xi)
-			- (yi * yi)
-			+ (xk * xk)
-			+ (yk * yk);
-
-		index++;
-	}
-
-    if (index == 0) {
-        printk("Not enough ibeacon nodes to build vector B.\n");
-		return;
-    }
-
-    matrix_A_rows = index;
-    return;
-}
-
-static void estimate_location_ls(void) {
-	// x = (A^T * A)^-1 * A^Tb
-
-	// calculate A^T * A
-	float matrix_AtA[2][2] = {0};
-	for (int i = 0; i < matrix_A_rows; i++) {
-		matrix_AtA[0][0] += matrix_A[i][0] * matrix_A[i][0];
-		matrix_AtA[0][1] += matrix_A[i][0] * matrix_A[i][1];
-		matrix_AtA[1][1] += matrix_A[i][1] * matrix_A[i][1];
-	}
-	matrix_AtA[1][0] = matrix_AtA[0][1];
-
-	// calculate determinant of 2x2 (ad - bc)
-	float detAtA = (matrix_AtA[0][0] * matrix_AtA[1][1]) - (matrix_AtA[0][1] * matrix_AtA[1][0]);
-	if (detAtA == 0) {
-		printk("Matrix AtA is not invertible: det(AtA) = 0\n");
-	}
-
-	// invert matrix_AtA
-	float matrix_invAtA[2][2];
-
-	matrix_invAtA[0][0] =  matrix_AtA[1][1] / detAtA;
-    matrix_invAtA[0][1] = -matrix_AtA[0][1] / detAtA;
-    matrix_invAtA[1][0] = -matrix_AtA[1][0] / detAtA;
-    matrix_invAtA[1][1] =  matrix_AtA[0][0] / detAtA;
-
-    // calculate A^T * b
-    float vector_Atb[2] = {0};
-
-    for (int i = 0; i < matrix_A_rows; i++) {
-        vector_Atb[0] += matrix_A[i][0] * vector_B[i];
-        vector_Atb[1] += matrix_A[i][1] * vector_B[i];
-    }
-
-    // calculate x = (A^T A)^-1 * (A^T b)
-    float x_est = (matrix_invAtA[0][0] * vector_Atb[0]) +
-             (matrix_invAtA[0][1] * vector_Atb[1]);
-
-    float y_est = (matrix_invAtA[1][0] * vector_Atb[0]) +
-             (matrix_invAtA[1][1] * vector_Atb[1]);
-
-	printk("LSE location estimate (x, y): (%f, %f)\n", x_est, y_est);
-}
+K_MSGQ_DEFINE(json_data_msgq, sizeof(struct json_data), 10, 4);
 
 /* ==========================================================================
  * State
