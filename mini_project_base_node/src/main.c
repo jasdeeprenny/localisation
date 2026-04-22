@@ -24,69 +24,44 @@
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/dlist.h>
 
+#include "main.h"
+#include "calc.h"
+
 #define STACKSIZE 1024
 #define PRIORITY 7
 #define SLEEP_TIME_MS 1000
 #define HEARTBEAT_TIME_MS (SLEEP_TIME_MS * 2)
 #define RSSI_NO_SIGNAL -128
 #define TARGET_DEVICE_NAME "Mobile JKS"
-#define RSSI_A_VAL	-40.0f
-#define RSSI_N_VAL	3.5f
 
 /* Heartbeat LED setup */
 #define HEARTBEAT_NODE DT_ALIAS(led0)
 static const struct gpio_dt_spec hb = GPIO_DT_SPEC_GET(HEARTBEAT_NODE, gpios);
 
-/* ==========================================================================
- * Static node table
- * ========================================================================== */
-
-struct static_node {
-    const char *name;
-    const char *mac_addr;
-    uint16_t major;
-    uint16_t minor;
-	float x;
-	float y;
+const struct static_node static_nodes[NUM_KNOWN_NODES] = {
+    {"4011-A", "F5:75:FE:85:34:67", 2753,  32998, 0.0f, 0.0f, NULL, "4011-B"},
+    {"4011-B", "E5:73:87:06:1E:86", 32975, 20959, 1.57f, 0.0f, "4011-A", "4011-C"},
+    {"4011-C", "CA:99:9E:FD:98:B1", 26679, 40363, 3.17f, 0.0f, "4011-B", NULL},
+    {"4011-D", "CB:1B:89:82:FF:FE", 41747, 38800, 3.17f, 2.03f, "4011-L", NULL},
+    {"4011-E", "D4:D2:A0:A4:5C:AC", 30679, 51963, 3.17f, 4.46f, "4011-M", NULL},
+    {"4011-F", "C1:13:27:E9:B7:7C", 6195,  18394, 3.17f, 6.68f, "4011-J", NULL},
+    {"4011-G", "F1:04:48:06:39:A0", 30525, 30544, 3.17f, 8.53f, "4011-H", NULL},
+    {"4011-H", "CA:0C:E0:DB:CE:60", 57395, 28931, 1.52f, 8.53f, "4011-I", "4011-G"},
+    {"4011-I", "D4:7F:D4:7C:20:13", 60345, 49995, 0.0f, 8.53f, NULL, "4011-H"},
+    {"4011-J", "F7:0B:21:F1:C8:E1", 12249, 30916, 0.0f, 6.73f, NULL, "4011-F"},
+    {"4011-K", "FD:E0:8D:FA:3E:4A", 36748, 11457, 0.0f, 4.54f, NULL, "4011-M"},
+    {"4011-L", "EE:32:F7:28:FA:AC", 27564, 27589, 0.0f, 2.04f, NULL, "4011-D"},
+    {"4011-M", "F7:3B:46:A8:D7:2C", 49247, 52925, 1.57f, 4.54f, "4011-K", "4011-E"}
 };
 
-static const struct static_node static_nodes[] = {
-    {"4011-A", "F5:75:FE:85:34:67", 2753,  32998, 0.0f, 0.0f},
-    {"4011-B", "E5:73:87:06:1E:86", 32975, 20959, 0.0f, 1.0f},
-    {"4011-C", "CA:99:9E:FD:98:B1", 26679, 40363, 0.0f, 2.0f},
-    {"4011-D", "CB:1B:89:82:FF:FE", 41747, 38800, 1.0f, 2.0f},
-    {"4011-E", "D4:D2:A0:A4:5C:AC", 30679, 51963, 2.0f, 2.0f},
-    {"4011-F", "C1:13:27:E9:B7:7C", 6195,  18394, 3.0f, 2.0f},
-    {"4011-G", "F1:04:48:06:39:A0", 30525, 30544, 4.0f, 2.0f},
-    {"4011-H", "CA:0C:E0:DB:CE:60", 57395, 28931, 4.0f, 1.0f},
-    {"4011-I", "D4:7F:D4:7C:20:13", 60345, 49995, 4.0f, 0.0f},
-    {"4011-J", "F7:0B:21:F1:C8:E1", 12249, 30916, 3.0f, 0.0f},
-    {"4011-K", "FD:E0:8D:FA:3E:4A", 36748, 11457, 2.0f, 0.0f},
-    {"4011-L", "EE:32:F7:28:FA:AC", 27564, 27589, 1.0f, 0.0f},
-    {"4011-M", "F7:3B:46:A8:D7:2C", 49247, 52925, 2.0f, 1.0f}
-};
+// #define NUM_KNOWN_NODES (sizeof(static_nodes) / sizeof(static_nodes[0]))
 
-struct rssi_values {
-    const int8_t rssis[NUM_KNOWN_NODES];
-};
+sys_dlist_t active_ibeacons;
 
-struct calculated_values {
-    int8_t x;
-    int8_t y;
-    int8_t z;
-    int8_t velocity;
-};
+// store global table of ibeacon node instances for persistance
+struct active_ibeacon_node ibeacon_nodes[NUM_KNOWN_NODES];
 
-struct json_data {
-    uint8_t* data 
-};
-
-K_MSGQ_DEFINE(rssi_msgq, sizeof(struct rssi_values), 10, 4);
-
-K_MSGQ_DEFINE(calculated_values_msgq, sizeof(struct calculated_values), 10, 4);
-
-K_MSGQ_DEFINE(json_data_msgq, sizeof(struct json_data), 10, 4);
-
+K_MUTEX_DEFINE(ibeacon_state_mutex);
 /* ==========================================================================
  * State
  * ========================================================================== */
@@ -115,21 +90,22 @@ static uint8_t notify_func(struct bt_conn *conn,
 
     /* Verify we received our 13-byte array */
     if (length == NUM_KNOWN_NODES) {
-        const int8_t *rssi_array = (const int8_t *)data;
+        // const int8_t *rssi_array = (const int8_t *)data;
         
-        printk("\n--- Received Scan from Mobile Node ---\n");
-        for (int i = 0; i < NUM_KNOWN_NODES; i++) {
-            /* Only print beacons that were actually detected */
-            if (rssi_array[i] != RSSI_NO_SIGNAL) {
-                printk("Node %s: %d dBm\n", static_nodes[i].name, rssi_array[i]);
-            }
-        }
-        printk("--------------------------------------\n");
+        // printk("\n--- Received Scan from Mobile Node ---\n");
+        // for (int i = 0; i < NUM_KNOWN_NODES; i++) {
+        //     /* Only print beacons that were actually detected */
+        //     if (rssi_array[i] != RSSI_NO_SIGNAL) {
+        //         printk("Node %s: %d dBm\n", static_nodes[i].name, rssi_array[i]);
+        //     }
+        // }
+        // printk("--------------------------------------\n");
 
-		rssi_to_dist(rssi_array);
-		build_vector_b();
-		if (build_matrix_A() == true) {
-			estimate_location_ls();
+		struct rssi_snapshot_msg rssi_msg;
+		memcpy(rssi_msg.rssi, data, NUM_KNOWN_NODES);
+
+		if (k_msgq_put(&rssi_msgq, &rssi_msg, K_NO_WAIT) != 0) {
+			printk("RSSI queue full, dropping snapshot\n");
 		}
 
     } else {
@@ -564,55 +540,6 @@ SHELL_STATIC_SUBCMD_SET_CREATE(nus_cmds,
 
 SHELL_CMD_REGISTER(nus, &nus_cmds, "NUS Central commands", NULL);
 
-static bool build_matrix_A(void) {
-	// iterate through linked list, using head node as reference node
-	// if (matrix_A != NULL) {
-	// 	printk("Not enough nodes for multi-lateration\n");
-	// }
-	printk("Building Matrix A\n");
-
-	// check if linked list is not empty (head node is not none)
-	struct active_ibeacon_node *ref;
-	if (sys_dlist_is_empty(&active_ibeacons)) {
-		printk("No ibeacon nodes added\n");
-		return false;
-	}
-	ref = SYS_DLIST_PEEK_HEAD_CONTAINER(&active_ibeacons, ref, link);	// used as reference beacon in calcs
-
-	struct active_ibeacon_node *node;	// iteration variable
-	int index = 0;
-	SYS_DLIST_FOR_EACH_CONTAINER(&active_ibeacons, node, link) {
-		if (node == ref) {
-			continue;	// don't include referece beacon in matrix
-		}
-		matrix_A[index][0] = 2.0f * (ref->metadata_entry->x - node->metadata_entry->x);
-		matrix_A[index][1] = 2.0f * (ref->metadata_entry->y - node->metadata_entry->y);
-		index++;
-	}
-
-    if (index == 0) {
-        printk("Not enough ibeacon nodes to build matrix A.\n");
-		return false;
-    }
-
-    matrix_A_rows = index;
-
-	// debug matrix A
-    for (int i = 0; i < matrix_A_rows; i++) {
-        int a0_int = (int)matrix_A[i][0];
-        int a0_frac = (int)((matrix_A[i][0] - a0_int) * 1000.0f);
-        int a1_int = (int)matrix_A[i][1];
-        int a1_frac = (int)((matrix_A[i][1] - a1_int) * 1000.0f);
-
-        if (a0_frac < 0) a0_frac = -a0_frac;
-        if (a1_frac < 0) a1_frac = -a1_frac;
-
-        printk("A[%d] = [%d.%03d, %d.%03d]\n",
-               i, a0_int, a0_frac, a1_int, a1_frac);
-    }
-    return true;
-}
-
 static int ibeacon_add(const struct shell *sh, size_t argc, char **argv) {
 	// argument validation
 	if (argc != 2) {
@@ -635,6 +562,7 @@ static int ibeacon_add(const struct shell *sh, size_t argc, char **argv) {
 	// map arg ascii val -> list index
 	int index = id - 'A';
 
+	k_mutex_lock(&ibeacon_state_mutex, K_FOREVER);
 	if (sys_dnode_is_linked(&ibeacon_nodes[index].link)) {	// check if we have already added this node to list
 		shell_warn(sh, "ibeacon %c already added", id);
 	}
@@ -644,7 +572,7 @@ static int ibeacon_add(const struct shell *sh, size_t argc, char **argv) {
 
 	// rebuild matrix A
 	build_matrix_A();
-
+	k_mutex_unlock(&ibeacon_state_mutex);
 	shell_print(sh, "Added ibeacon %c", id);
 
 
@@ -654,7 +582,7 @@ static int ibeacon_add(const struct shell *sh, size_t argc, char **argv) {
 static int ibeacon_remove(const struct shell *sh, size_t argc, char **argv) {
 	// argument validation
 	if (argc != 2) {
-		shell_error(sh, "Usage: ibeacon add <A-M>");
+		shell_error(sh, "Usage: ibeacon remove <A-M>");
 		return -EINVAL;
 	}
 
@@ -673,6 +601,7 @@ static int ibeacon_remove(const struct shell *sh, size_t argc, char **argv) {
 	// map arg ascii val -> list index
 	int index = id - 'A';
 
+	k_mutex_lock(&ibeacon_state_mutex, K_FOREVER);
 	// do removing ibeacon things
 	if (sys_dnode_is_linked(&ibeacon_nodes[index].link)) {
     	sys_dlist_remove(&ibeacon_nodes[index].link);
@@ -682,34 +611,48 @@ static int ibeacon_remove(const struct shell *sh, size_t argc, char **argv) {
 	} else {
 		shell_print(sh, "Could not find ibeacon: %c", id);
 	}
+	k_mutex_unlock(&ibeacon_state_mutex);
 	return 0;
 }
 
 static int ibeacon_view(const struct shell *sh, size_t argc, char **argv) {
 	// argument validation
 	if (argc != 2) {
-		shell_error(sh, "Usage: ibeacon add <A-M>");
+		shell_error(sh, "Usage: ibeacon view <A-M> or <-a>");
 		return -EINVAL;
 	}
 
-	if (strlen(argv[1]) != 1) {
-		shell_error(sh, "Expected single-letter ibeacon ID");
+	if (strlen(argv[1]) > 2) {
+		shell_error(sh, "Expected single-letter ibeacon ID or -a to view all nodes\n");
 		return -EINVAL;
 	}
 
 	char id = argv[1][0];
 
-	if (id < 'A' || id > 'M') {
-		shell_error(sh, "Invalid ibeacon ID: %c", id);
-		return -EINVAL;
-	}
+	// if (id < 'A' || id > 'M') {
+	// 	shell_error(sh, "Invalid ibeacon ID: %c", id);
+	// 	return -EINVAL;
+	// }
 
 	// map arg ascii val -> list index
 	int index = id - 'A';
 
+	k_mutex_lock(&ibeacon_state_mutex, K_FOREVER);
 	if (strncmp(argv[1], "-a", 2) == 0) {
 		// view all nodes' details
 			// call helper function (like the one will be made for below) for all nodes
+		struct active_ibeacon_node *node;
+		SYS_DLIST_FOR_EACH_CONTAINER(&active_ibeacons, node, link) {
+			shell_print(sh, "BLE Name: %s", node->metadata_entry->name);
+			shell_print(sh, "BLE MAC address: %s", node->metadata_entry->mac_addr);
+			shell_print(sh, "BLE major number: %u", node->metadata_entry->major);
+			shell_print(sh, "BLE minor number: %u", node->metadata_entry->minor);
+			shell_print(sh, "Fixed x coordinate: %u", node->metadata_entry->x);
+			shell_print(sh, "Fixed y coordinate: %u", node->metadata_entry->y);
+			shell_print(sh, "Left neighbour BLE name: %s", node->metadata_entry->left_neighbour);
+			shell_print(sh, "Right neighbour BLE name: %s", node->metadata_entry->right_neighbour);
+			shell_print(sh, "________________________________");
+		}
 		return 0;
 	}
 
@@ -724,13 +667,13 @@ static int ibeacon_view(const struct shell *sh, size_t argc, char **argv) {
 		shell_print(sh, "BLE minor number: %u", static_nodes[index].minor);
 		shell_print(sh, "Fixed x coordinate: %u", static_nodes[index].x);
 		shell_print(sh, "Fixed y coordinate: %u", static_nodes[index].y);
-		shell_print(sh, "Left neighbour BLE name: <left>");
-		shell_print(sh, "Right neighbour BLE name: <right>");
+		shell_print(sh, "Left neighbour BLE name: %s", static_nodes[index].left_neighbour);
+		shell_print(sh, "Right neighbour BLE name: %s", static_nodes[index].right_neighbour);
 
 	} else {
 		shell_print(sh, "Could not find ibeacon: %c", id);
 	}
-
+	k_mutex_unlock(&ibeacon_state_mutex);
 	return 0;
 }
 
@@ -741,6 +684,26 @@ SHELL_STATIC_SUBCMD_SET_CREATE(ibeacon_cmds,
 	SHELL_CMD_ARG(view, NULL, "view an (or all) ibeacon node/s", ibeacon_view, 2, 0),
 	SHELL_SUBCMD_SET_END);
 SHELL_CMD_REGISTER(ibeacon, &ibeacon_cmds, "ibeacon commands", NULL);
+
+static int base_mode_cmds(const struct shell *sh, size_t argc, char **argv) {
+	if (argc != 2) {
+		shell_error(sh, "Usage: base_mode <sniff|localise>");
+		return -EINVAL;
+	}
+
+	if (strncmp(argv[1], "sniff", 5) == 0) {
+		// sniffer mode... have global 'modes'?
+		// use prac5 sniffer code
+	} else if (strncmp(argv[1], "localise", 8) == 0) {
+		// localising mode
+		// current app
+	}
+	return 0;
+}
+
+// sniffer shell commands
+SHELL_CMD_ARG_REGISTER(base_mode, NULL, "base_mode commands. Usage: base_mode <sniff|localise>", 
+						base_mode_cmds, 2, 0);
 
 /* ==========================================================================
  * Main
