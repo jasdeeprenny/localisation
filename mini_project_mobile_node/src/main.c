@@ -24,7 +24,7 @@
 #include <zephyr/bluetooth/services/nus.h>
 
 
-#define STACKSIZE 1024
+#define STACKSIZE 2048
 #define PRIORITY 7
 
 #define SLEEP_TIME_MS 1000
@@ -93,6 +93,8 @@ static bool adv_restart_pending;
 
 K_MSGQ_DEFINE(rssi_msgq, sizeof(struct scan_payload), 10, 4);
 
+K_MUTEX_DEFINE(rssi_mutex);
+
 static void device_found(const bt_addr_le_t *addr, int8_t rssi,
                          uint8_t type, struct net_buf_simple *ad)
 {
@@ -113,11 +115,9 @@ static void device_found(const bt_addr_le_t *addr, int8_t rssi,
     }
         
     /* Update the global tracking array with the new RSSI */
+    k_mutex_lock(&rssi_mutex, K_FOREVER);
     current_rssis[matched_index] = rssi;
-    
-    printk("Device found: %s (Node %s) | RSSI: %d | Major: %u | Minor: %u\n",
-           addr_str, static_nodes[matched_index].name, rssi, 
-           static_nodes[matched_index].major, static_nodes[matched_index].minor);
+    k_mutex_unlock(&rssi_mutex);
 }
 
 static void notif_enabled(bool enabled, void *ctx)
@@ -239,12 +239,6 @@ void scanner_thread_fn(void)
         current_rssis[i] = RSSI_NO_SIGNAL;
     }
 
-    err = bt_nus_cb_register(&nus_listener, NULL);
-    if (err) {
-        printk("Failed to register NUS callback: %d\n", err);
-        return;
-    }
-
     err = bt_enable(NULL);
     if (err) {
         printk("Bluetooth init failed (err %d)\n", err);
@@ -252,6 +246,12 @@ void scanner_thread_fn(void)
     }
 
     printk("Bluetooth initialized.\n");
+
+    err = bt_nus_cb_register(&nus_listener, NULL);
+    if (err) {
+        printk("Failed to register NUS callback: %d\n", err);
+        return;
+    }
 
     err = bt_le_scan_start(&scan_param, device_found);
     if (err) {
@@ -272,13 +272,12 @@ void scanner_thread_fn(void)
 
         struct scan_payload payload;
         
-        // Copy current readings into the payload struct
+        k_mutex_lock(&rssi_mutex, K_FOREVER);
         memcpy(payload.rssis, current_rssis, NUM_KNOWN_NODES);
-        
-        // Reset the tracker array back to -128 for the next cycle
         for (int i = 0; i < NUM_KNOWN_NODES; i++) {
             current_rssis[i] = RSSI_NO_SIGNAL;
         }
+        k_mutex_unlock(&rssi_mutex);
 
         // Push to the queue (do not wait if the queue is full)
         k_msgq_put(&rssi_msgq, &payload, K_NO_WAIT);
