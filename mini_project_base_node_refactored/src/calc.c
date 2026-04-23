@@ -7,7 +7,7 @@
 
 #include "calc.h"
 
-#define RSSI_A_VAL	-40.0f
+#define RSSI_A_VAL	-60.0f
 #define RSSI_N_VAL	3.5f
 #define CALC_STACKSIZE 2048
 #define CALC_PRIORITY 5
@@ -51,6 +51,7 @@ bool build_matrix_A(void) {
 
 	if (sys_dlist_is_empty(&active_ibeacons)) {
 		printk("No ibeacon nodes added\n");
+    	k_mutex_unlock(&ibeacon_state_mutex);
 		return false;
 	}
 	ref = SYS_DLIST_PEEK_HEAD_CONTAINER(&active_ibeacons, ref, link);	// used as reference beacon in calcs
@@ -100,6 +101,7 @@ static void build_vector_b(void) {
 
 	if (sys_dlist_is_empty(&active_ibeacons)) {
 		printk("No ibeacon nodes added\n");
+    	k_mutex_unlock(&ibeacon_state_mutex);
 		return;
 	}
 	ref = SYS_DLIST_PEEK_HEAD_CONTAINER(&active_ibeacons, ref, link);	// used as reference beacon in calcs
