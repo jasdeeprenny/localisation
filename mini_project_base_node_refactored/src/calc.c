@@ -5,7 +5,6 @@
 #include <string.h>
 #include <math.h>
 
-#include "main.h"
 #include "calc.h"
 
 #define RSSI_A_VAL	-40.0f
@@ -15,10 +14,6 @@
 
 extern sys_dlist_t active_ibeacons;
 extern struct active_ibeacon_node ibeacon_nodes[NUM_KNOWN_NODES];
-
-// struct rssi_snapshot_msg {
-// 	int8_t rssi[NUM_KNOWN_NODES];
-// };
 
 // store global matrix A and vector b
 static float matrix_A[NUM_KNOWN_NODES - 1][2];
@@ -188,13 +183,6 @@ static void estimate_location_ls(void) {
 
 	printk("---LSE location estimate (x, y): (%f, %f)---\n", x_est, y_est);
 }
-
-K_MSGQ_DEFINE(
-	rssi_msgq,
-	sizeof(struct rssi_snapshot_msg),
-	4,	//queue depth
-	4	// alignment 
-);
 
 static void calc_thread(void) {
 	struct rssi_snapshot_msg msg;

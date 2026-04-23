@@ -13,3 +13,4 @@ target_sources(app PRIVATE
     src/json_utils.c
     src/serial_gui.c
 )
+target_include_directories(app PRIVATE src)
