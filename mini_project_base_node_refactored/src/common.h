@@ -1,0 +1,41 @@
+#ifndef COMMON_H
+#define COMMON_H
+
+#include <zephyr/kernel.h>
+#include <zephyr/sys/dlist.h>
+
+#define NUM_KNOWN_NODES 13
+#define PACKET_ID_LEN   7
+
+#define PACKET_TOTAL_LEN (PACKET_ID_LEN + NUM_KNOWN_NODES)
+#define MN_RSSI_ID      "JKSRSSI"
+
+struct static_node {
+    const char *name;
+    const char *mac_addr;
+    uint16_t major;
+    uint16_t minor;
+    float x;
+    float y;
+    const char *left_neighbour;
+    const char *right_neighbour;
+};
+
+struct active_ibeacon_node {
+    sys_dnode_t link;
+    const struct static_node *metadata_entry;
+    float rssi_dist;
+};
+
+struct rssi_snapshot_msg {
+    int8_t rssi[NUM_KNOWN_NODES];
+};
+
+/* Global Variables & IPC */
+extern const struct static_node static_nodes[NUM_KNOWN_NODES];
+extern sys_dlist_t active_ibeacons;
+extern struct active_ibeacon_node ibeacon_nodes[NUM_KNOWN_NODES];
+extern struct k_mutex ibeacon_state_mutex;
+extern struct k_msgq rssi_msgq;
+
+#endif /* COMMON_H */

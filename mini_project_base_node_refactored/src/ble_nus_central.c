@@ -1,0 +1,513 @@
+#include <zephyr/kernel.h>
+#include <zephyr/sys/printk.h>
+#include <zephyr/shell/shell.h>
+
+#include <string.h>
+
+#include <zephyr/bluetooth/bluetooth.h>
+#include <zephyr/bluetooth/conn.h>
+#include <zephyr/bluetooth/gatt.h>
+#include <zephyr/bluetooth/uuid.h>
+#include <zephyr/bluetooth/services/nus.h>
+#include <zephyr/sys/byteorder.h>
+
+#include "common.h"
+#include "ble_nus_central.h"
+
+/* ==========================================================================
+ * State
+ * ========================================================================== */
+
+static struct bt_conn *default_conn;
+
+static struct bt_uuid_128 discover_uuid;
+static struct bt_gatt_discover_params discover_params;
+static struct bt_gatt_subscribe_params subscribe_params;
+
+static uint16_t nus_rx_handle; /* Handle for writing to peripheral's RX */
+
+/* ==========================================================================
+ * GATT Notification Callback
+ * ========================================================================== */
+
+static uint8_t notify_func(struct bt_conn *conn,
+               struct bt_gatt_subscribe_params *params,
+               const void *data, uint16_t length)
+{
+    if (!data) {
+        printk("[NUS] Unsubscribed\n");
+        params->value_handle = 0U;
+        return BT_GATT_ITER_STOP;
+    }
+
+    /* Validate the 7-byte identifier prefix */
+    if (length != PACKET_TOTAL_LEN ||
+        memcmp(data, MN_RSSI_ID, PACKET_ID_LEN) != 0) {
+        printk("[NUS] Unknown packet - disconnecting\n");
+        bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+        return BT_GATT_ITER_STOP;
+    }
+
+    /* ID matched — parse the RSSI bytes that follow */
+    const int8_t *rssi_array = (const int8_t *)data + PACKET_ID_LEN;
+
+    struct rssi_snapshot_msg rssi_msg;
+    memcpy(rssi_msg.rssi, rssi_array, NUM_KNOWN_NODES);
+
+    if (k_msgq_put(&rssi_msgq, &rssi_msg, K_NO_WAIT) != 0) {
+        printk("[NUS] RSSI queue full, dropping snapshot\n");
+    }
+
+    return BT_GATT_ITER_CONTINUE;
+}
+
+/* ==========================================================================
+ * GATT Discovery Callback
+ *
+ * Discovery proceeds in three stages:
+ * 1. Discover NUS primary service
+ * 2. Discover the TX characteristic (the one we subscribe to)
+ * 3. Discover the CCC descriptor and subscribe to notifications
+ * ========================================================================== */
+
+static uint8_t discover_func(struct bt_conn *conn,
+                             const struct bt_gatt_attr *attr,
+                             struct bt_gatt_discover_params *params)
+{
+    int err;
+
+    if (!attr) {
+        printk("[GATT] Discovery complete (no more attributes)\n");
+        (void)memset(params, 0, sizeof(*params));
+        return BT_GATT_ITER_STOP;
+    }
+
+    printk("[GATT] Attribute handle %u\n", attr->handle);
+
+    /* Stage 1: Found NUS Service -> discover the TX characteristic */
+    if (!bt_uuid_cmp(discover_params.uuid,
+                     BT_UUID_DECLARE_128(BT_UUID_NUS_SRV_VAL))) {
+
+        printk("[GATT] NUS Service found\n");
+
+        memcpy(&discover_uuid,
+               BT_UUID_DECLARE_128(BT_UUID_NUS_TX_CHAR_VAL),
+               sizeof(discover_uuid));
+        discover_params.uuid         = &discover_uuid.uuid;
+        discover_params.start_handle = attr->handle + 1;
+        discover_params.type         = BT_GATT_DISCOVER_CHARACTERISTIC;
+
+        err = bt_gatt_discover(conn, &discover_params);
+        if (err) {
+            printk("[GATT] TX char discover failed (err %d)\n", err);
+        }
+
+    /* Stage 2: Found TX characteristic -> discover its CCC descriptor */
+    } else if (!bt_uuid_cmp(discover_params.uuid,
+                            BT_UUID_DECLARE_128(BT_UUID_NUS_TX_CHAR_VAL))) {
+
+        printk("[GATT] NUS TX Characteristic found\n");
+
+        subscribe_params.value_handle = bt_gatt_attr_value_handle(attr);
+
+        memcpy(&discover_uuid, BT_UUID_GATT_CCC, sizeof(struct bt_uuid_16));
+        discover_params.uuid         = &discover_uuid.uuid;
+        discover_params.start_handle = attr->handle + 2;
+        discover_params.type         = BT_GATT_DISCOVER_DESCRIPTOR;
+
+        err = bt_gatt_discover(conn, &discover_params);
+        if (err) {
+            printk("[GATT] CCC discover failed (err %d)\n", err);
+        }
+
+    /* Stage 3: Found CCC descriptor -> subscribe to notifications */
+    } else {
+        printk("[GATT] CCC found, subscribing to notifications\n");
+
+        subscribe_params.notify     = notify_func;
+        subscribe_params.value      = BT_GATT_CCC_NOTIFY;
+        subscribe_params.ccc_handle = attr->handle;
+
+        err = bt_gatt_subscribe(conn, &subscribe_params);
+        if (err && err != -EALREADY) {
+            printk("[GATT] Subscribe failed (err %d)\n", err);
+        } else {
+            printk("[GATT] Subscribed to NUS TX notifications\n");
+        }
+    }
+
+    return BT_GATT_ITER_STOP;
+}
+
+/* ==========================================================================
+ * GATT Write (for sending data to peripheral's RX characteristic)
+ * ========================================================================== */
+
+static void write_func(struct bt_conn *conn, uint8_t err,
+                       struct bt_gatt_write_params *params)
+{
+    if (err) {
+        printk("[GATT] Write failed (err %u)\n", err);
+    } else {
+        printk("[GATT] Write complete (%u bytes)\n", params->length);
+    }
+}
+
+static struct bt_gatt_write_params write_params;
+
+static int nus_send(const uint8_t *data, uint16_t len)
+{
+    if (!default_conn) {
+        printk("[NUS] Send failed: not connected\n");
+        return -ENOTCONN;
+    }
+
+    if (nus_rx_handle == 0) {
+        printk("[NUS] Send failed: RX handle not discovered\n");
+        return -EINVAL;
+    }
+
+    write_params.func   = write_func;
+    write_params.handle = nus_rx_handle;
+    write_params.offset = 0;
+    write_params.data   = data;
+    write_params.length = len;
+
+    return bt_gatt_write(default_conn, &write_params);
+}
+
+/* ==========================================================================
+ * NUS RX Handle Discovery
+ * ========================================================================== */
+
+static struct bt_uuid_128 rx_discover_uuid;
+static struct bt_gatt_discover_params rx_discover_params;
+
+static uint8_t rx_discover_func(struct bt_conn *conn,
+                                const struct bt_gatt_attr *attr,
+                                struct bt_gatt_discover_params *params)
+{
+    if (!attr) {
+        printk("[GATT] NUS RX characteristic not found\n");
+        (void)memset(params, 0, sizeof(*params));
+        return BT_GATT_ITER_STOP;
+    }
+
+    nus_rx_handle = bt_gatt_attr_value_handle(attr);
+    printk("[GATT] NUS RX Characteristic found (handle %u) - ready to send\n",
+           nus_rx_handle);
+
+    return BT_GATT_ITER_STOP;
+}
+
+static void discover_nus_rx(struct bt_conn *conn)
+{
+    int err;
+
+    memcpy(&rx_discover_uuid,
+           BT_UUID_DECLARE_128(BT_UUID_NUS_RX_CHAR_VAL),
+           sizeof(rx_discover_uuid));
+
+    rx_discover_params.uuid         = &rx_discover_uuid.uuid;
+    rx_discover_params.func         = rx_discover_func;
+    rx_discover_params.start_handle = BT_ATT_FIRST_ATTRIBUTE_HANDLE;
+    rx_discover_params.end_handle   = BT_ATT_LAST_ATTRIBUTE_HANDLE;
+    rx_discover_params.type         = BT_GATT_DISCOVER_CHARACTERISTIC;
+
+    err = bt_gatt_discover(conn, &rx_discover_params);
+    if (err) {
+        printk("[GATT] RX discover failed (err %d)\n", err);
+    }
+}
+
+/* ==========================================================================
+ * Scanning Callbacks
+ * ========================================================================== */
+
+static bool parse_ad_for_nus(struct bt_data *data, void *user_data)
+{
+    bool *found = user_data;
+
+    if (data->type == BT_DATA_UUID128_ALL ||
+        data->type == BT_DATA_UUID128_SOME) {
+        /* Each entry is 16 bytes (128-bit UUID) */
+        if (data->data_len % 16 != 0) {
+            return true;
+        }
+
+        for (uint16_t i = 0; i < data->data_len; i += 16) {
+            struct bt_uuid_128 uuid;
+
+            if (!bt_uuid_create(&uuid.uuid, &data->data[i], 16)) {
+                continue;
+            }
+
+            if (!bt_uuid_cmp(&uuid.uuid,
+                     BT_UUID_DECLARE_128(
+                        BT_UUID_NUS_SRV_VAL))) {
+                *found = true;
+                return false; /* Stop parsing */
+            }
+        }
+    }
+
+    return true; /* Continue parsing */
+}
+
+static void device_found(const bt_addr_le_t *addr, int8_t rssi, uint8_t type,
+             struct net_buf_simple *ad)
+{
+    char addr_str[BT_ADDR_LE_STR_LEN];
+    int err;
+
+    if (default_conn) {
+        return;
+    }
+
+    /* Accept connectable adverts and their scan responses */
+    if (type != BT_GAP_ADV_TYPE_ADV_IND &&
+        type != BT_GAP_ADV_TYPE_ADV_DIRECT_IND &&
+        type != BT_GAP_ADV_TYPE_SCAN_RSP) {
+        return;
+    }
+
+    /* Check if this packet contains the NUS service UUID */
+    bool has_nus = false;
+
+    bt_data_parse(ad, parse_ad_for_nus, &has_nus);
+    if (!has_nus) {
+        return;
+    }
+
+    bt_addr_le_to_str(addr, addr_str, sizeof(addr_str));
+    printk("NUS peripheral found: %s (RSSI %d)\n", addr_str, rssi);
+
+    if (bt_le_scan_stop()) {
+        return;
+    }
+
+    err = bt_conn_le_create(addr, BT_CONN_LE_CREATE_CONN,
+                BT_LE_CONN_PARAM_DEFAULT, &default_conn);
+    if (err) {
+        printk("Create conn to %s failed (%d)\n", addr_str, err);
+        start_scan();
+    }
+}
+
+void start_scan(void)
+{
+    int err;
+
+    struct bt_le_scan_param scan_param = {
+        .type     = BT_LE_SCAN_TYPE_ACTIVE,
+        .options  = BT_LE_SCAN_OPT_NONE,
+        .interval = BT_GAP_SCAN_FAST_INTERVAL,
+        .window   = BT_GAP_SCAN_FAST_WINDOW,
+    };
+
+    err = bt_le_scan_start(&scan_param, device_found);
+    if (err) {
+        printk("Scanning failed to start (err %d)\n", err);
+        return;
+    }
+
+    printk("Scanning for NUS peripherals...\n");
+}
+
+/* ==========================================================================
+ * Data Length Extension and MTU Exchange
+ * ========================================================================== */
+
+static void update_data_length(struct bt_conn *conn)
+{
+    int err;
+    struct bt_conn_le_data_len_param dl_param = {
+        .tx_max_len  = BT_GAP_DATA_LEN_MAX,
+        .tx_max_time = BT_GAP_DATA_TIME_MAX,
+    };
+
+    err = bt_conn_le_data_len_update(conn, &dl_param);
+    if (err) {
+        printk("[CONN] Data length update failed (err %d)\n", err);
+    }
+}
+
+static void on_le_data_len_updated(struct bt_conn *conn,
+                                   struct bt_conn_le_data_len_info *info)
+{
+    printk("[CONN] Data length updated: TX %u bytes (%u us), RX %u bytes (%u us)\n",
+           info->tx_max_len, info->tx_max_time,
+           info->rx_max_len, info->rx_max_time);
+}
+
+static void mtu_exchange_cb(struct bt_conn *conn, uint8_t err,
+                            struct bt_gatt_exchange_params *params)
+{
+    if (err) {
+        printk("[GATT] MTU exchange failed (err %u)\n", err);
+    } else {
+        uint16_t payload_mtu = bt_gatt_get_mtu(conn) - 3;
+
+        printk("[GATT] MTU exchange successful: ATT MTU %u, payload %u bytes\n",
+               bt_gatt_get_mtu(conn), payload_mtu);
+    }
+}
+
+static struct bt_gatt_exchange_params mtu_exchange_params = {
+    .func = mtu_exchange_cb,
+};
+
+/* ==========================================================================
+ * Connection Callbacks
+ * ========================================================================== */
+
+static void connected(struct bt_conn *conn, uint8_t conn_err)
+{
+    char addr[BT_ADDR_LE_STR_LEN];
+    int err;
+
+    bt_addr_le_to_str(bt_conn_get_dst(conn), addr, sizeof(addr));
+
+    if (conn_err) {
+        printk("[CONN] Failed to connect to %s (err %u)\n", addr, conn_err);
+        bt_conn_unref(default_conn);
+        default_conn = NULL;
+        start_scan();
+        return;
+    }
+
+    printk("[CONN] Connected to (%s)\n", addr);
+
+    /* Request data length extension (over-the-air packet size) */
+    update_data_length(conn);
+
+    /* Request MTU exchange (GATT payload size) */
+    err = bt_gatt_exchange_mtu(conn, &mtu_exchange_params);
+    if (err) {
+        printk("[CONN] MTU exchange request failed (err %d)\n", err);
+    }
+
+    /* Start discovering NUS service */
+    memcpy(&discover_uuid,
+           BT_UUID_DECLARE_128(BT_UUID_NUS_SRV_VAL),
+           sizeof(discover_uuid));
+    discover_params.uuid         = &discover_uuid.uuid;
+    discover_params.func         = discover_func;
+    discover_params.start_handle = BT_ATT_FIRST_ATTRIBUTE_HANDLE;
+    discover_params.end_handle   = BT_ATT_LAST_ATTRIBUTE_HANDLE;
+    discover_params.type         = BT_GATT_DISCOVER_PRIMARY;
+
+    err = bt_gatt_discover(conn, &discover_params);
+    if (err) {
+        printk("[GATT] Service discover failed (err %d)\n", err);
+        return;
+    }
+
+    /* Also discover the RX characteristic for sending data */
+    discover_nus_rx(conn);
+}
+
+static void disconnected(struct bt_conn *conn, uint8_t reason)
+{
+    char addr[BT_ADDR_LE_STR_LEN];
+
+    bt_addr_le_to_str(bt_conn_get_dst(conn), addr, sizeof(addr));
+    printk("[CONN] Disconnected from %s (reason 0x%02x)\n", addr, reason);
+
+    if (default_conn != conn) {
+        return;
+    }
+
+    bt_conn_unref(default_conn);
+    default_conn = NULL;
+    nus_rx_handle = 0;
+
+    printk("[CONN] Restarting scan...\n");
+    start_scan();
+}
+
+BT_CONN_CB_DEFINE(conn_callbacks) = {
+    .connected           = connected,
+    .disconnected        = disconnected,
+    .le_data_len_updated = on_le_data_len_updated,
+};
+
+/* ==========================================================================
+ * Initialization
+ * ========================================================================== */
+
+int ble_nus_central_init(void)
+{
+    int err;
+
+    err = bt_enable(NULL);
+    if (err) {
+        printk("Bluetooth init failed (err %d)\n", err);
+        return err;
+    }
+
+    printk("Bluetooth initialised\n");
+
+    start_scan();
+    
+    return 0;
+}
+
+/* ==========================================================================
+ * Shell Commands
+ * ========================================================================== */
+
+static int cmd_send(const struct shell *sh, size_t argc, char **argv)
+{
+    if (argc < 2) {
+        shell_error(sh, "Usage: nus send <string>");
+        return -EINVAL;
+    }
+
+    const char *msg = argv[1];
+    int err = nus_send(msg, strlen(msg));
+
+    if (err) {
+        shell_error(sh, "Send failed (err %d)", err);
+    } else {
+        shell_print(sh, "Sent %zu bytes", strlen(msg));
+    }
+
+    return err;
+}
+
+static int cmd_status(const struct shell *sh, size_t argc, char **argv)
+{
+    ARG_UNUSED(argc);
+    ARG_UNUSED(argv);
+
+    if (default_conn) {
+        char addr[BT_ADDR_LE_STR_LEN];
+
+        bt_addr_le_to_str(bt_conn_get_dst(default_conn),
+                  addr, sizeof(addr));
+        shell_print(sh, "Connected to %s", addr);
+        shell_print(sh, "  NUS TX subscribed: %s",
+                subscribe_params.value_handle ? "yes" : "no");
+        shell_print(sh, "  NUS RX handle:     %s",
+                nus_rx_handle ? "discovered" : "not found");
+        shell_print(sh, "  MTU:               %u",
+                bt_gatt_get_mtu(default_conn));
+    } else {
+        shell_print(sh, "Not connected (scanning)");
+    }
+
+    return 0;
+}
+
+SHELL_STATIC_SUBCMD_SET_CREATE(nus_cmds,
+    SHELL_CMD_ARG(send, NULL,
+              "Send a string to the peripheral\n"
+              "Usage: nus send <string>",
+              cmd_send, 2, 0),
+    SHELL_CMD(status, NULL,
+          "Show NUS connection status",
+          cmd_status),
+    SHELL_SUBCMD_SET_END);
+
+SHELL_CMD_REGISTER(nus, &nus_cmds, "NUS Central commands", NULL);
