@@ -11,6 +11,7 @@
 #define RSSI_N_VAL	3.5f
 #define CALC_STACKSIZE 2048
 #define CALC_PRIORITY 5
+#define IBEACON_M_HEIGHT_DEL 1
 
 extern sys_dlist_t active_ibeacons;
 extern struct active_ibeacon_node ibeacon_nodes[NUM_KNOWN_NODES];
@@ -18,7 +19,35 @@ extern struct active_ibeacon_node ibeacon_nodes[NUM_KNOWN_NODES];
 // store global matrix A and vector b
 static float matrix_A[NUM_KNOWN_NODES - 1][2];
 static float vector_B[NUM_KNOWN_NODES - 1];
-static int matrix_A_rows;	// curr num of active/meaningful rows in A and b to use
+static float row_weights[NUM_KNOWN_NODES - 1];
+static int matrix_A_rows;	// curr num of active/meaningful rows in A, b, and W to use
+
+static void printk_float(const char *label, float val)
+{
+    if (val < 0.0f) {
+        val = -val;
+
+        int whole = (int)val;
+        int frac = (int)((val - whole) * 1000.0f + 0.5f);
+
+        if (frac >= 1000) {
+            whole += 1;
+            frac -= 1000;
+        }
+
+        printk("%s = -%d.%03d\n", label, whole, frac);
+    } else {
+        int whole = (int)val;
+        int frac = (int)((val - whole) * 1000.0f + 0.5f);
+
+        if (frac >= 1000) {
+            whole += 1;
+            frac -= 1000;
+        }
+
+        printk("%s = %d.%03d\n", label, whole, frac);
+    }
+}
 
 /**
  * helper function converting raw rssi values -> distance values
@@ -31,7 +60,18 @@ static void rssi_to_dist(const int8_t *rssi_array) {
 	for (int i = 0; i < NUM_KNOWN_NODES; i++) {
 		if (sys_dnode_is_linked(&ibeacon_nodes[i].link)) {
 			ibeacon_nodes[i].rssi_dist = powf(10.0f, (RSSI_A_VAL - (float)rssi_array[i]) / (10.0f * RSSI_N_VAL));
-			printk("rssi [%d] --> dist [%f]", rssi_array[i], ibeacon_nodes[i].rssi_dist);
+
+		if (strncmp(ibeacon_nodes[i].metadata_entry->name, "4011-M", 6) == 0) {
+			float d3 = ibeacon_nodes[i].rssi_dist;
+			float h = IBEACON_M_HEIGHT_DEL;
+
+			float d2_sq = (d3 * d3) - (h * h);		// compute 2d projection of d3
+			if (d2_sq < 0.0f) {						// clamp if d3 < h
+				d2_sq = 0.0f;
+			}
+
+			ibeacon_nodes[i].rssi_dist = sqrtf(d2_sq);
+		}
 		}
 	}
     k_mutex_unlock(&ibeacon_state_mutex);
@@ -120,14 +160,34 @@ static void build_vector_b(void) {
 		float xk = ref->metadata_entry->x;
 		float yk = ref->metadata_entry->y;
 
-		vector_B[index] =
-			(ri * ri)
-			- (rk * rk)
-			- (xi * xi)
-			- (yi * yi)
-			+ (xk * xk)
-			+ (yk * yk);
+		// vector_B[index] =
+		// 	(ri * ri)
+		// 	- (rk * rk)
+		// 	- (xi * xi)
+		// 	- (yi * yi)
+		// 	+ (xk * xk)
+		// 	+ (yk * yk);
 
+		float ri2 = ri * ri;
+		float rk2 = rk * rk;
+		float xi2 = xi * xi;
+		float yi2 = yi * yi;
+		float xk2 = xk * xk;
+		float yk2 = yk * yk;
+
+		float b_calc = ri2 - rk2 - xi2 - yi2 + xk2 + yk2;
+
+		// if (index == 0) {
+		// 	printk_float("ri2", ri2);
+		// 	printk_float("rk2", rk2);
+		// 	printk_float("xi2", xi2);
+		// 	printk_float("yi2", yi2);
+		// 	printk_float("xk2", xk2);
+		// 	printk_float("yk2", yk2);
+		// 	printk_float("b_calc", b_calc);
+		// }
+
+		vector_B[index] = b_calc;
 		index++;
 	}
 
@@ -142,15 +202,54 @@ static void build_vector_b(void) {
     return;
 }
 
+static void build_weights(void) {
+	// check if linked list is not empty (head node is not none)
+	struct active_ibeacon_node *ref;
+
+    k_mutex_lock(&ibeacon_state_mutex, K_FOREVER);
+
+	if (sys_dlist_is_empty(&active_ibeacons)) {
+		printk("No ibeacon nodes added\n");
+    	k_mutex_unlock(&ibeacon_state_mutex);
+		return;
+	}
+	ref = SYS_DLIST_PEEK_HEAD_CONTAINER(&active_ibeacons, ref, link);	// used as reference beacon in calcs
+
+	struct active_ibeacon_node *node;	// iteration variable
+	int index = 0;
+	SYS_DLIST_FOR_EACH_CONTAINER(&active_ibeacons, node, link) {
+		if (node == ref) {
+			continue;	// don't include referece beacon in matrix
+		}
+
+		const float eps = 0.1f;
+		float ri = node->rssi_dist;
+
+		row_weights[index] = 1.0f / ((ri * ri) + eps);
+		index++;
+	}
+    k_mutex_unlock(&ibeacon_state_mutex);
+}
+
 static void estimate_location_ls(void) {
 	// x = (A^T * A)^-1 * A^Tb
 
 	// calculate A^T * A
 	float matrix_AtA[2][2] = {0};
 	for (int i = 0; i < matrix_A_rows; i++) {
-		matrix_AtA[0][0] += matrix_A[i][0] * matrix_A[i][0];
-		matrix_AtA[0][1] += matrix_A[i][0] * matrix_A[i][1];
-		matrix_AtA[1][1] += matrix_A[i][1] * matrix_A[i][1];
+
+		// --- UNWEIGHTED LATERATION ---
+		// matrix_AtA[0][0] += matrix_A[i][0] * matrix_A[i][0];
+		// matrix_AtA[0][1] += matrix_A[i][0] * matrix_A[i][1];
+		// matrix_AtA[1][1] += matrix_A[i][1] * matrix_A[i][1];
+
+		// --- WEIGHTED LATERATION ---
+		printk("w[%u] ", i);
+		printk_float("-->", row_weights[i]);
+		matrix_AtA[0][0] += row_weights[i] * matrix_A[i][0] * matrix_A[i][0];
+		matrix_AtA[0][1] += row_weights[i] * matrix_A[i][0] * matrix_A[i][1];
+		matrix_AtA[1][1] += row_weights[i] * matrix_A[i][1] * matrix_A[i][1];
+
 	}
 	matrix_AtA[1][0] = matrix_AtA[0][1];
 
@@ -172,8 +271,13 @@ static void estimate_location_ls(void) {
     float vector_Atb[2] = {0};
 
     for (int i = 0; i < matrix_A_rows; i++) {
-        vector_Atb[0] += matrix_A[i][0] * vector_B[i];
-        vector_Atb[1] += matrix_A[i][1] * vector_B[i];
+		// --- UNWEIGHTED LATERATION ---
+        // vector_Atb[0] += matrix_A[i][0] * vector_B[i];
+        // vector_Atb[1] += matrix_A[i][1] * vector_B[i];
+
+		// --- WEIGHTED LATERATION ---
+        vector_Atb[0] += row_weights[i] * matrix_A[i][0] * vector_B[i];
+        vector_Atb[1] += row_weights[i] * matrix_A[i][1] * vector_B[i];
     }
 
     // calculate x = (A^T A)^-1 * (A^T b)
@@ -182,8 +286,11 @@ static void estimate_location_ls(void) {
 
     float y_est = (matrix_invAtA[1][0] * vector_Atb[0]) +
              (matrix_invAtA[1][1] * vector_Atb[1]);
+	
+	// ===== DEBUG PRINT =====
+	printk_float("==>LSE location estimate (x):", x_est);
+	printk_float("==>LSE location estimate (y):", y_est);
 
-	printk("---LSE location estimate (x, y): (%f, %f)---\n", x_est, y_est);
 }
 
 static void calc_thread(void) {
@@ -195,6 +302,7 @@ static void calc_thread(void) {
 
 			rssi_to_dist(msg.rssi);
 			build_vector_b();
+			build_weights();
 			
 			if (build_matrix_A() == true) {
 				estimate_location_ls();
