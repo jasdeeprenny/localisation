@@ -27,3 +27,10 @@ K_MSGQ_DEFINE(
     4,  // queue depth
     4   // alignment 
 );
+
+K_MSGQ_DEFINE(
+    location_msgq, 
+    sizeof(struct location_data), 
+    10, 
+    4
+);

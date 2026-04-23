@@ -2,12 +2,7 @@
 #define JSON_UTILS_H
 
 #include <stddef.h>
-
-struct location_data {
-    float x_est;
-    float y_est;
-    int timestamp;
-};
+#include "common.h"
 
 // Returns number of bytes written, or negative error code
 int encode_location_json(const struct location_data *loc, char *buffer, size_t buf_size);

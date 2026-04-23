@@ -6,6 +6,7 @@
 #include <math.h>
 
 #include "calc.h"
+#include "common.h"
 
 #define RSSI_A_VAL	-60.0f
 #define RSSI_N_VAL	3.5f
@@ -231,6 +232,16 @@ static void build_weights(void) {
     k_mutex_unlock(&ibeacon_state_mutex);
 }
 
+static void send_location(float x_est, float y_est) {
+	struct location_data location = {
+        .x_est = (int) (x_est * 1000000),
+        .y_est = (int) (y_est * 1000000),
+        .timestamp = k_uptime_get()
+    };
+
+	k_msgq_put(&location_msgq, &location, K_NO_WAIT);
+}
+
 static void estimate_location_ls(void) {
 	// x = (A^T * A)^-1 * A^Tb
 
@@ -291,6 +302,8 @@ static void estimate_location_ls(void) {
 	printk_float("==>LSE location estimate (x):", x_est);
 	printk_float("==>LSE location estimate (y):", y_est);
 
+	// Send location to usb comms thread
+	send_location(x_est, y_est);
 }
 
 static void calc_thread(void) {

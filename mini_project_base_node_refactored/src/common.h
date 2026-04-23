@@ -3,6 +3,7 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/sys/dlist.h>
+#include <stdint.h>
 
 #define NUM_KNOWN_NODES 13
 #define PACKET_ID_LEN   7
@@ -31,11 +32,18 @@ struct rssi_snapshot_msg {
     int8_t rssi[NUM_KNOWN_NODES];
 };
 
+struct location_data {
+    int x_est;
+    int y_est;
+    int64_t timestamp;
+};
+
 /* Global Variables & IPC */
 extern const struct static_node static_nodes[NUM_KNOWN_NODES];
 extern sys_dlist_t active_ibeacons;
 extern struct active_ibeacon_node ibeacon_nodes[NUM_KNOWN_NODES];
 extern struct k_mutex ibeacon_state_mutex;
 extern struct k_msgq rssi_msgq;
+extern struct k_msgq location_msgq;
 
 #endif /* COMMON_H */
