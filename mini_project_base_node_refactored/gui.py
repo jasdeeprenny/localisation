@@ -92,3 +92,52 @@ def poll_serial():
 
 poll_serial()
 root.mainloop()
+
+
+# import socket
+# import json
+# import time
+# import math
+
+# CORE2_IP = "172.20.10.13"
+# CORE2_PORT = 5005
+
+# sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+
+# t = 0.0
+
+# while True:
+#     # 30 seconds of XYZ packets
+#     xyz_start = time.time()
+#     while time.time() - xyz_start < 30:
+#         x_m = 1.7 + math.cos(t) * 1.5   # about 0.2 m to 3.2 m // Change these to actual xyz
+#         y_m = 3.5 + math.sin(t) * 3.0   # about 0.5 m to 6.5 m
+#         z_m = math.sin(t * 2) * 1.0     # about -1.0 m to 1.0 m
+
+#         payload = json.dumps({
+#             "x": int(x_m * 1000),
+#             "y": int(y_m * 1000),
+#             "z": int(z_m * 1000)
+#         })
+
+#         sock.sendto(payload.encode(), (CORE2_IP, CORE2_PORT))
+#         print(f"XYZ Sent: {payload}")
+
+#         t += 0.05
+#         time.sleep(0.05)
+
+#     # 30 seconds of sniffer packets
+#     sniffer_start = time.time()
+#     sniffer_count = 0
+#     while time.time() - sniffer_start < 30:
+#         payload = (
+#             f"SNIFFER TEST packet={sniffer_count} "
+#             f"src=python_demo rssi={-40 - (sniffer_count % 20)} "
+#             f"ch={37 + (sniffer_count % 3)}"
+#         )
+
+#         sock.sendto(payload.encode(), (CORE2_IP, CORE2_PORT))
+#         print(f"Sniffer Sent: {payload}")
+
+#         sniffer_count += 1
+#         time.sleep(0.2)
