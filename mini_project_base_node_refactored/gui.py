@@ -97,8 +97,8 @@ class M5Client:
             return
 
         payload = json.dumps({
-            "x": int(y_m * M5_SCALE),
-            "y": int(x_m * M5_SCALE),
+            "x": int(x_m * M5_SCALE),
+            "y": int(y_m * M5_SCALE),
             "z": 0,
         })
 
