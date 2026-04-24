@@ -46,4 +46,10 @@ extern struct k_mutex ibeacon_state_mutex;
 extern struct k_msgq rssi_msgq;
 extern struct k_msgq location_msgq;
 
+/* ==========================================================================
+ * Semaphore Declarations
+ * ========================================================================== */
+extern struct k_sem sniffer_mode_sem;
+extern struct k_sem localise_mode_sem;
+
 #endif /* COMMON_H */
