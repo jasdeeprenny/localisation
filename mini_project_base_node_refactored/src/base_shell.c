@@ -1,3 +1,11 @@
+/* 
+ * Copyright (c) 2026 Simar, Jasdeep, Keagan
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Base shell file with iBeacon commands, localise mode and sniffer mode.
+ */
+
 #include <zephyr/kernel.h>
 #include <zephyr/shell/shell.h>
 #include <string.h>
@@ -10,7 +18,7 @@
  * ========================================================================== */
 
 static int ibeacon_add(const struct shell *sh, size_t argc, char **argv) {
-    // argument validation
+    /* argument validation */
     if (argc != 2) {
         shell_error(sh, "Usage: ibeacon add <A-M>");
         return -EINVAL;
@@ -28,30 +36,33 @@ static int ibeacon_add(const struct shell *sh, size_t argc, char **argv) {
         return -EINVAL;
     }
 
-    // map arg ascii val -> list index
+    /* map arg ascii val -> list index */
     int index = id - 'A';
 
     k_mutex_lock(&ibeacon_state_mutex, K_FOREVER);
 
-    if (sys_dnode_is_linked(&ibeacon_nodes[index].link)) {  // check if we have already added this node to list
+    /* check if we have already added this node to list */
+    if (sys_dnode_is_linked(&ibeacon_nodes[index].link)) {
         shell_warn(sh, "ibeacon %c already added", id);
         k_mutex_unlock(&ibeacon_state_mutex);
         return 0;
     }
 
+    /* add node to back of linked list */
     sys_dlist_append(&active_ibeacons, &ibeacon_nodes[index].link); // add node to back of linked list
 
-    // rebuild matrix A
+    /* rebuild matrix A */
     build_matrix_A();
     
     k_mutex_unlock(&ibeacon_state_mutex);
+
     shell_print(sh, "Added ibeacon %c", id);
 
     return 0;
 }
 
 static int ibeacon_remove(const struct shell *sh, size_t argc, char **argv) {
-    // argument validation
+    /* argument validation */
     if (argc != 2) {
         shell_error(sh, "Usage: ibeacon remove <A-M>");
         return -EINVAL;
@@ -69,19 +80,24 @@ static int ibeacon_remove(const struct shell *sh, size_t argc, char **argv) {
         return -EINVAL;
     }
 
-    // map arg ascii val -> list index
+    /* map arg ascii val -> list index */
     int index = id - 'A';
 
     k_mutex_lock(&ibeacon_state_mutex, K_FOREVER);
     
-    // do removing ibeacon things
+    /* do removing ibeacon things */
     if (sys_dnode_is_linked(&ibeacon_nodes[index].link)) {
+
         sys_dlist_remove(&ibeacon_nodes[index].link);
+
         build_matrix_A();
 
         shell_print(sh, "Removed ibeacon %c", id);
+
     } else {
+
         shell_print(sh, "Could not find ibeacon: %c", id);
+
     }
     
     k_mutex_unlock(&ibeacon_state_mutex);
@@ -89,12 +105,13 @@ static int ibeacon_remove(const struct shell *sh, size_t argc, char **argv) {
 }
 
 static int ibeacon_view(const struct shell *sh, size_t argc, char **argv) {
-    // argument validation
+    /* argument validation */
     if (argc != 2) {
         shell_error(sh, "Usage: ibeacon view <A-M> or <-a>");
         return -EINVAL;
     }
 
+    /* single-char ID validation */
     if (strlen(argv[1]) > 2) {
         shell_error(sh, "Expected single-letter ibeacon ID or -a to view all nodes\n");
         return -EINVAL;
@@ -128,10 +145,10 @@ static int ibeacon_view(const struct shell *sh, size_t argc, char **argv) {
         return -EINVAL;
     }
 
-    // map arg ascii val -> list index
+    /* map arg ascii val -> list index */
     int index = id - 'A';
 
-    // check if that node exists
+    /* check if that node exists */
     if (sys_dnode_is_linked(&ibeacon_nodes[index].link)) {
         shell_print(sh, "Viewing ibeacon node %c details:", id);
 
@@ -152,7 +169,7 @@ static int ibeacon_view(const struct shell *sh, size_t argc, char **argv) {
     return 0;
 }
 
-// ibeacon shell commands
+/* ibeacon shell commands */
 SHELL_STATIC_SUBCMD_SET_CREATE(ibeacon_cmds,
     SHELL_CMD_ARG(add, NULL, "add an ibeacon node", ibeacon_add, 2, 0),
     SHELL_CMD_ARG(remove, NULL, "remove an ibeacon node", ibeacon_remove, 2, 0),
@@ -166,25 +183,35 @@ SHELL_CMD_REGISTER(ibeacon, &ibeacon_cmds, "ibeacon commands", NULL);
 
 static int base_mode_cmds(const struct shell *sh, size_t argc, char **argv) {
     if (argc != 2) {
-        shell_error(sh, "Usage: base_mode <sniff|localise>");
+        shell_error(sh, "Usage: base <sniff|localise>");
         return -EINVAL;
     }
 
-    if (strncmp(argv[1], "sniff", 5) == 0) {
+    if (strcmp(argv[1], "sniff") == 0) {
         shell_print(sh, "Switching to sniffer mode...");
-        // sniffer mode... have global 'modes'?
-        // use prac5 sniffer code
-    } else if (strncmp(argv[1], "localise", 8) == 0) {
+
+        /* Take the localise semaphore to stop the localise thread, then wake
+         * the sniffer thread. K_NO_WAIT so the shell doesn't block if localise
+         * is already inactive (sem already at 0). */
+        k_sem_take(&localise_mode_sem, K_NO_WAIT);
+        k_sem_give(&sniffer_mode_sem);
+
+    } else if (strcmp(argv[1], "localise") == 0) {
         shell_print(sh, "Switching to localise mode...");
-        // localising mode
-        // current app
+
+        /* Take the sniffer semaphore to stop the sniffer thread, then wake
+         * the localise thread. K_NO_WAIT so the shell doesn't block if sniff
+         * is already inactive (sem already at 0). */
+        k_sem_take(&sniffer_mode_sem, K_NO_WAIT);
+        k_sem_give(&localise_mode_sem);
+
     } else {
-        shell_error(sh, "Invalid mode. Usage: base_mode <sniff|localise>");
+        shell_error(sh, "Invalid mode. Usage: base <sniff|localise>");
         return -EINVAL;
     }
     return 0;
 }
 
-// sniffer shell commands
-SHELL_CMD_ARG_REGISTER(base_mode, NULL, "base_mode commands. Usage: base_mode <sniff|localise>", 
+/* base shell commands */
+SHELL_CMD_ARG_REGISTER(base, NULL, "base commands. Usage: base <sniff|localise>",
                         base_mode_cmds, 2, 0);
