@@ -11,6 +11,7 @@ M5_SCALE = 1000
 GRID_W_M = 3.2
 GRID_H_M = 8.5
 PX_PER_M = 80
+GRID_MARGIN_PX = 20
 
 ENABLE_DASHBOARD = True
 
@@ -114,8 +115,11 @@ class GUI:
         self.m5 = m5_client
         self.dashboard = dashboard
 
-        self.canvas_w = int(GRID_W_M * PX_PER_M)
-        self.canvas_h = int(GRID_H_M * PX_PER_M)
+        self.grid_w_px = int(GRID_H_M * PX_PER_M)
+        self.grid_h_px = int(GRID_W_M * PX_PER_M)
+
+        self.canvas_w = self.grid_w_px + 2 * GRID_MARGIN_PX
+        self.canvas_h = self.grid_h_px + 2 * GRID_MARGIN_PX
 
         self.root.title("Localisation Viewer")
 
@@ -140,6 +144,7 @@ class GUI:
         self.canvas.grid(row=1, column=0, rowspan=4)
 
         self.draw_grid()
+        self.draw_nodes()
 
         self.dot_radius = 6
         self.dot = self.canvas.create_oval(
@@ -151,23 +156,63 @@ class GUI:
     def draw_grid(self):
         step_px = int(0.5 * PX_PER_M)
 
-        for x in range(0, self.canvas_w + 1, step_px):
-            self.canvas.create_line(x, 0, x, self.canvas_h, fill="#444444")
+        left = GRID_MARGIN_PX
+        top = GRID_MARGIN_PX
+        right = GRID_MARGIN_PX + self.grid_w_px
+        bottom = GRID_MARGIN_PX + self.grid_h_px
 
-        for y in range(0, self.canvas_h + 1, step_px):
-            self.canvas.create_line(0, y, self.canvas_w, y, fill="#444444")
+        for x in range(left, right + 1, step_px):
+            self.canvas.create_line(x, top, x, bottom, fill="#444444")
+
+        for y in range(top, bottom + 1, step_px):
+            self.canvas.create_line(left, y, right, y, fill="#444444")
 
         self.canvas.create_rectangle(
-            1, 1,
-            self.canvas_w - 1,
-            self.canvas_h - 1,
+            left, top, right, bottom,
             outline="#cccccc",
             width=2
         )
 
+    def draw_nodes(self):
+        node_r = 5
+
+        nodes = []
+ 
+        for i in range(5):
+            y = i * (GRID_H_M / 4)
+            nodes.append((0, y))
+            nodes.append((GRID_W_M, y))
+
+        for i in range(3):
+            x = i * (GRID_W_M / 2)
+            nodes.append((x, 0))
+            nodes.append((x, GRID_H_M))
+        
+        nodes.append((GRID_W_M / 2, GRID_H_M / 2))
+
+        for x_m, y_m in nodes:
+            x_px, y_px = self.to_canvas_coords(x_m, y_m)
+            self.canvas.create_oval(
+                x_px - node_r,
+                y_px - node_r,
+                x_px + node_r,
+                y_px + node_r,
+                fill="blue",
+                outline="blue"
+            )
+
+        x_px, y_px = self.to_canvas_coords(0.2, 0.2)
+        self.canvas.create_text(
+            x_px,
+            y_px,
+            text="A",
+            fill="yellow",
+            font=("Arial", 12, "bold")
+        )
+
     def to_canvas_coords(self, x_m, y_m):
-        x_px = self.canvas_w - (x_m * PX_PER_M)
-        y_px = self.canvas_h - (y_m * PX_PER_M)
+        x_px = GRID_MARGIN_PX + (y_m * PX_PER_M)
+        y_px = GRID_MARGIN_PX + self.grid_h_px - (x_m * PX_PER_M)
         return x_px, y_px
 
     def update_dot(self, x_m, y_m):
