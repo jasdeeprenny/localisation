@@ -183,7 +183,7 @@ SHELL_CMD_REGISTER(ibeacon, &ibeacon_cmds, "ibeacon commands", NULL);
 
 static int base_mode_cmds(const struct shell *sh, size_t argc, char **argv) {
     if (argc != 2) {
-        shell_error(sh, "Usage: base <sniff|localise>");
+        shell_error(sh, "Usage: base <sniff|localise|idle>");
         return -EINVAL;
     }
 
@@ -205,10 +205,21 @@ static int base_mode_cmds(const struct shell *sh, size_t argc, char **argv) {
         k_sem_take(&sniffer_mode_sem, K_NO_WAIT);
         k_sem_give(&localise_mode_sem);
 
+    } else if (strcmp(argv[1], "idle") == 0) {
+        shell_print(sh, "Switching to idle mode...");
+
+        /*
+         * Stop both running modes.
+         * This prevents sniffer/localise threads from printing
+         */
+        k_sem_take(&sniffer_mode_sem, K_NO_WAIT);
+        k_sem_take(&localise_mode_sem, K_NO_WAIT);
+
     } else {
-        shell_error(sh, "Invalid mode. Usage: base <sniff|localise>");
+        shell_error(sh, "Invalid mode. Usage: base <sniff|localise|idle>");
         return -EINVAL;
     }
+
     return 0;
 }
 
