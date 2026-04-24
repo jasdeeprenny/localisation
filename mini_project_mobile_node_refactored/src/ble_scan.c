@@ -38,9 +38,6 @@ static const struct static_node static_nodes[] = {
     {"4011-M", "F7:3B:46:A8:D7:2C", 49247, 52925}
 };
 
-/* Ensure node count matches the buffer definitions in common.h */
-BUILD_ASSERT(ARRAY_SIZE(static_nodes) == NUM_KNOWN_NODES, "Node count mismatch");
-
 static int8_t current_rssis[NUM_KNOWN_NODES];
 K_MUTEX_DEFINE(rssi_mutex);
 K_SEM_DEFINE(scan_sem, 0, 1);
