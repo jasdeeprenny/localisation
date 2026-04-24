@@ -2,97 +2,158 @@ import sys
 import serial
 import json
 import tkinter as tk
+import socket
 
 SCALE = 1000000.0
+M5_SCALE = 1000
 GRID_W_M = 3.2
 GRID_H_M = 8.5
 PX_PER_M = 80
 
-CANVAS_W = int(GRID_W_M * PX_PER_M)
-CANVAS_H = int(GRID_H_M * PX_PER_M)
+CORE2_IP = "172.20.10.13"
+CORE2_PORT = 5005
+ENABLE_M5 = True
 
-port = sys.argv[1]
-ser = serial.Serial(port, 115200, timeout = 0.1)
+class M5Client:
+    def __init__(self, ip, port, enabled=True):
+        self.enabled = enabled
+        self.addr = (ip, port)
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
-root = tk.Tk()
-root.title("Localisation Viewer")
+    def send_location(self, x_m, y_m):
+        if not self.enabled:
+            return
 
-main_frame = tk.Frame(root)
-main_frame.pack(padx=10, pady=10)
+        payload = json.dumps({
+            "x": int(x_m * M5_SCALE),
+            "y": int(y_m * M5_SCALE),
+            "z": 0,
+        })
 
-canvas = tk.Canvas(main_frame, width = CANVAS_W, height = CANVAS_H, bg = "#1e1e1e")
-canvas.grid(row = 1, column = 0, rowspan = 4)
+        try:
+            self.sock.sendto(payload.encode(), self.addr)
+        except OSError as e:
+            print("M5 send error:", e)
 
-info = tk.Frame(main_frame)
-info.grid(row = 0, column = 0, sticky = "w", padx = 12)
+class GUI:
+    def __init__(self, root, serial_port, m5_client=None):
+        self.root = root
+        self.ser = serial.Serial(serial_port, 115200, timeout=0.1)
+        self.m5 = m5_client
 
-timestamp_label = tk.Label(info, text="Timestamp: -")
-timestamp_label.pack(anchor="w")
+        self.canvas_w = int(GRID_W_M * PX_PER_M)
+        self.canvas_h = int(GRID_H_M * PX_PER_M)
 
-coord_label = tk.Label(info, text="x = - m    y = - m")
-coord_label.pack(anchor="w")
+        self.root.title("Localisation Viewer")
 
-step_m = 0.5
-step_px = int(step_m * PX_PER_M)
+        main_frame = tk.Frame(root)
+        main_frame.pack(padx=10, pady=10)
 
-for x in range(0, CANVAS_W + 1, step_px):
-    canvas.create_line(x, 0, x, CANVAS_H, fill="#444444")
+        info = tk.Frame(main_frame)
+        info.grid(row=0, column=0, sticky="w", padx=12)
 
-for y in range(0, CANVAS_H + 1, step_px):
-    canvas.create_line(0, y, CANVAS_W, y, fill="#444444")
+        self.timestamp_label = tk.Label(info, text="Timestamp: -")
+        self.timestamp_label.pack(anchor="w")
 
-canvas.create_rectangle(1, 1, CANVAS_W - 1, CANVAS_H - 1, outline="#cccccc", width=2)
+        self.coord_label = tk.Label(info, text="x = - m    y = - m")
+        self.coord_label.pack(anchor="w")
 
-dot_radius = 6
-dot = canvas.create_oval(0, 0, 0, 0, fill="yellow", outline="yellow")
+        self.canvas = tk.Canvas(
+            main_frame,
+            width=self.canvas_w,
+            height=self.canvas_h,
+            bg="#1e1e1e"
+        )
+        self.canvas.grid(row=1, column=0, rowspan=4)
 
-def to_canvas_coords(x_m, y_m):
-    x_px = CANVAS_W - x_m * PX_PER_M
-    y_px = CANVAS_H - y_m * PX_PER_M
-    return x_px, y_px
+        self.draw_grid()
 
-def update_dot(x_m, y_m):
-    x_px, y_px = to_canvas_coords(x_m, y_m)
-    canvas.coords(
-        dot,
-        x_px - dot_radius,
-        y_px - dot_radius,
-        x_px + dot_radius,
-        y_px + dot_radius
-    )
+        self.dot_radius = 6
+        self.dot = self.canvas.create_oval(
+            0, 0, 0, 0,
+            fill="yellow",
+            outline="yellow"
+        )
 
-def poll_serial():
-    try:
-        line = ser.readline().decode().strip()
-        if line:
+    def draw_grid(self):
+        step_px = int(0.5 * PX_PER_M)
+
+        for x in range(0, self.canvas_w + 1, step_px):
+            self.canvas.create_line(x, 0, x, self.canvas_h, fill="#444444")
+
+        for y in range(0, self.canvas_h + 1, step_px):
+            self.canvas.create_line(0, y, self.canvas_w, y, fill="#444444")
+
+        self.canvas.create_rectangle(
+            1, 1,
+            self.canvas_w - 1,
+            self.canvas_h - 1,
+            outline="#cccccc",
+            width=2
+        )
+
+    def to_canvas_coords(self, x_m, y_m):
+        x_px = self.canvas_w - (x_m * PX_PER_M)
+        y_px = self.canvas_h - (y_m * PX_PER_M)
+        return x_px, y_px
+
+    def update_dot(self, x_m, y_m):
+        x_px, y_px = self.to_canvas_coords(x_m, y_m)
+
+        self.canvas.coords(
+            self.dot,
+            x_px - self.dot_radius,
+            y_px - self.dot_radius,
+            x_px + self.dot_radius,
+            y_px + self.dot_radius,
+        )
+
+    def handle_location(self, data):
+        x = data["x_est"] / SCALE
+        y = data["y_est"] / SCALE
+        timestamp_ms = data["timestamp"]
+
+        self.timestamp_label.config(
+            text=f"Timestamp: {timestamp_ms / 1000.0:.2f} s"
+        )
+        self.coord_label.config(
+            text=f"x = {x:.3f} m    y = {y:.3f} m"
+        )
+
+        x_clamped = max(0.0, min(GRID_W_M, x))
+        y_clamped = max(0.0, min(GRID_H_M, y))
+
+        self.update_dot(x_clamped, y_clamped)
+
+        if self.m5:
+            self.m5.send_location(x_clamped, y_clamped)
+
+    def poll_serial(self):
+        try:
+            line = self.ser.readline().decode(errors="ignore").strip()
+
             if line.startswith("{"):
                 try:
                     data = json.loads(line)
+                    self.handle_location(data)
+                except (json.JSONDecodeError, KeyError) as e:
+                    print("Ignored invalid JSON:", line, e)
 
-                    x = data["x_est"] / SCALE
-                    y = data["y_est"] / SCALE
-                    timestamp_ms = data["timestamp"]
+        except Exception as e:
+            print("Serial error:", e)
 
-                    timestamp_label.config(text=f"Timestamp: {timestamp_ms / 1000.0:.2f} s")
-                    coord_label.config(text=f"x = {x:.3f} m    y = {y:.3f} m")
-                    
+        self.root.after(50, self.poll_serial)
 
-                    # Clamp to grid bounds
-                    x = max(0.0, min(GRID_W_M, x))
-                    y = max(0.0, min(GRID_H_M, y))
+if __name__ == "__main__":
+    port = sys.argv[1]
 
-                    update_dot(x, y)
+    root = tk.Tk()
 
-                except json.JSONDecodeError:
-                    pass
-    except Exception as e:
-        print("Serial error:", e)
+    m5_client = M5Client(CORE2_IP, CORE2_PORT, ENABLE_M5)
+    app = GUI(root, port, m5_client)
 
-    root.after(50, poll_serial)
-
-poll_serial()
-root.mainloop()
-
+    app.poll_serial()
+    root.mainloop()
 
 # import socket
 # import json
