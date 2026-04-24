@@ -3,6 +3,8 @@ import serial
 import json
 import tkinter as tk
 import socket
+from influxdb_client import InfluxDBClient, Point
+from influxdb_client.client.write_api import SYNCHRONOUS
 
 SCALE = 1000000.0
 M5_SCALE = 1000
@@ -10,9 +12,79 @@ GRID_W_M = 3.2
 GRID_H_M = 8.5
 PX_PER_M = 80
 
+ENABLE_DASHBOARD = True
+
 CORE2_IP = "172.20.10.13"
 CORE2_PORT = 5005
 ENABLE_M5 = True
+
+INFLUX_URL = "http://localhost:8086"
+INFLUX_TOKEN = "csse4011-token"
+INFLUX_ORG = "csse4011"
+INFLUX_BUCKET = "localisation"
+
+class DashboardClient:
+    def __init__(self, enabled=True):
+        self.enabled = enabled
+
+        if not self.enabled:
+            return
+
+        self.client = InfluxDBClient(
+            url=INFLUX_URL,
+            token=INFLUX_TOKEN,
+            org=INFLUX_ORG
+        )
+        self.write_api = self.client.write_api(write_options=SYNCHRONOUS)
+
+    def send(self, data, x_m, y_m):
+        if not self.enabled:
+            return
+
+        try:
+            p = (
+                Point("localisation")
+                .field("x", float(x_m))
+                .field("y", float(y_m))
+            )
+
+            if "timestamp" in data:
+                p = p.field("timestamp_ms", int(data["timestamp"]))
+
+            if "avg_velocity" in data:
+                p = p.field("avg_velocity", float(data["avg_velocity"]))
+
+            if "distance" in data:
+                p = p.field("distance", float(data["distance"]))
+
+            self.write_api.write(
+                bucket=INFLUX_BUCKET,
+                org=INFLUX_ORG,
+                record=p
+            )
+
+            if "beacons" in data:
+                for beacon in data["beacons"]:
+                    name = str(beacon.get("name", "unknown"))
+                    rssi = beacon.get("rssi")
+
+                    if rssi is None:
+                        continue
+
+                    bp = (
+                        Point("ibeacon_rssi")
+                        .tag("name", name)
+                        .field("rssi", int(rssi))
+                    )
+
+                    self.write_api.write(
+                        bucket=INFLUX_BUCKET,
+                        org=INFLUX_ORG,
+                        record=bp
+                    )
+
+        except Exception as e:
+            print("InfluxDB write error:", e)
 
 class M5Client:
     def __init__(self, ip, port, enabled=True):
@@ -36,10 +108,11 @@ class M5Client:
             print("M5 send error:", e)
 
 class GUI:
-    def __init__(self, root, serial_port, m5_client=None):
+    def __init__(self, root, serial_port, m5_client=None, dashboard=None):
         self.root = root
         self.ser = serial.Serial(serial_port, 115200, timeout=0.1)
         self.m5 = m5_client
+        self.dashboard = dashboard
 
         self.canvas_w = int(GRID_W_M * PX_PER_M)
         self.canvas_h = int(GRID_H_M * PX_PER_M)
@@ -127,6 +200,9 @@ class GUI:
 
         if self.m5:
             self.m5.send_location(x_clamped, y_clamped)
+        
+        if self.dashboard:
+            self.dashboard.send(data, x_clamped, y_clamped)
 
     def poll_serial(self):
         try:
@@ -150,7 +226,8 @@ if __name__ == "__main__":
     root = tk.Tk()
 
     m5_client = M5Client(CORE2_IP, CORE2_PORT, ENABLE_M5)
-    app = GUI(root, port, m5_client)
+    dashboard = DashboardClient(ENABLE_DASHBOARD)
+    app = GUI(root, port, m5_client, dashboard)
 
     app.poll_serial()
     root.mainloop()

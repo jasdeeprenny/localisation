@@ -34,3 +34,6 @@ K_MSGQ_DEFINE(
     10, 
     4
 );
+
+K_SEM_DEFINE(sniffer_mode_sem, 0, 1);
+K_SEM_DEFINE(localise_mode_sem, 0, 1);
