@@ -55,7 +55,7 @@ static uint8_t notify_func(struct bt_conn *conn,
     memcpy(rssi_msg.rssi, rssi_array, NUM_KNOWN_NODES);
 
     if (k_msgq_put(&rssi_msgq, &rssi_msg, K_NO_WAIT) != 0) {
-        printk("[NUS] RSSI queue full, dropping snapshot\n");
+        //printk("[NUS] RSSI queue full, dropping snapshot\n");
     }
 
     return BT_GATT_ITER_CONTINUE;

@@ -48,8 +48,8 @@
 #define MIN_USABLE_DIST 			0.15f
 
 #define RSSI_ALPHA 					0.15f
-#define MIN_RSSI_DBM    			-85		
-#define MAX_RSSI_DBM    			-30		
+#define MIN_RSSI_DBM    			-85		// 85
+#define MAX_RSSI_DBM    			-30		// 30
 
 
 extern sys_dlist_t active_ibeacons;
@@ -137,8 +137,14 @@ static void rssi_to_dist(const int8_t *rssi_array)
         if (!sys_dnode_is_linked(&ibeacon_nodes[i].link)) {
             continue;
         }
+		if (ibeacon_nodes[i].metadata_entry == NULL) {
+            printk("ibeacon_nodes[%d] metadata_entry is NULL\n", i);
+            continue;
+        }
 
         int8_t raw_rssi = rssi_array[i];
+		
+		//printk("Processing %s\n", ibeacon_nodes[i].metadata_entry->name);
 
         /*
          * Treat missing / invalid RSSI as unusable.
@@ -545,50 +551,76 @@ static struct active_ibeacon_node* choose_reference_beacon(void) {
     return best;
 }
 
-static void calc_thread(void) {
-	struct rssi_snapshot_msg msg;
-	calc_kf2d_init();
+static bool localise_mode_enabled(void)
+{
+    if (k_sem_take(&localise_mode_sem, K_NO_WAIT) == 0) {
+        k_sem_give(&localise_mode_sem);
+        return true;
+    }
 
-	laterationOut loc_window[LOC_WINDOW_SIZE];
-	int loc_cnt = 0;
-	struct active_ibeacon_node *ref_beacon;
+    return false;
+}
 
-	while (1) {
-		if (k_msgq_get(&rssi_msgq, &msg, K_FOREVER) == 0) {
-			// printk("Calc thread recieved RSSI snapshot\n");
-			laterationOut latLocation;
-			kf2dOut kfLocation;
+static void calc_thread(void)
+{
+    struct rssi_snapshot_msg msg;
+    calc_kf2d_init();
 
-			k_mutex_lock(&ibeacon_state_mutex, K_FOREVER);
+    struct active_ibeacon_node *ref_beacon;
 
-			rssi_to_dist(msg.rssi);
-			ref_beacon = choose_reference_beacon();
+    while (1) {
 
-			printk("REFERENCE BEACON CHOSEN: %s", ref_beacon->metadata_entry->name);
+        /*
+         * Wait here until shell command:
+         * base localise
+         * gives localise_mode_sem.
+         */
+        k_sem_take(&localise_mode_sem, K_FOREVER);
 
-			build_vector_b(ref_beacon);
-			build_weights(ref_beacon);
-			
-			if (build_matrix_A(ref_beacon) == true) {
-				latLocation = estimate_location_ls(msg.rssi);	// this should return x_est y_est (and z?)
+        /*
+         * Put it back so the semaphore acts like a mode flag.
+         * base idle / base sniff can take it away to stop calc.
+         */
+        k_sem_give(&localise_mode_sem);
 
-				// calc_kf2d_step(x_est, y_est, &kf2d);
-    			printk_float("BEFORE KFD2 kf->x[0] ", kf2d.x[0]);
+        while (localise_mode_enabled()) {
 
-				kfLocation = calc_kf2d_step(latLocation.x_est, latLocation.y_est, &kf2d);
-				
-				printk_float("AFTER KFD2 kf->x[0] ", kf2d.x[0]);
+            if (k_msgq_get(&rssi_msgq, &msg, K_MSEC(200)) != 0) {
+                continue;
+            }
 
-				printk_float("Kalman x: ", kfLocation.x_kal);
-				printk_float("Kalman y: ", kfLocation.y_kal);
-				// send_location(kfLocation.x_kal, kfLocation.y_kal);
+            laterationOut latLocation;
+            kf2dOut kfLocation;
 
-			}
+            k_mutex_lock(&ibeacon_state_mutex, K_FOREVER);
 
-		k_mutex_unlock(&ibeacon_state_mutex);
+            rssi_to_dist(msg.rssi);
+            ref_beacon = choose_reference_beacon();
 
-		}
-	}
+            //if (ref_beacon != NULL) {
+                build_vector_b(ref_beacon);
+                build_weights(ref_beacon);
+
+                if (build_matrix_A(ref_beacon) == true) {
+                    latLocation = estimate_location_ls(msg.rssi);
+
+                    /*
+                     * Later, when Kalman is ready, uncomment this:
+                     *
+                     * kfLocation = calc_kf2d_step(
+                     *     latLocation.x_est,
+                     *     latLocation.y_est,
+                     *     &kf2d
+                     * );
+                     *
+                     * send_location(kfLocation.x_kal, kfLocation.y_kal, msg.rssi);
+                     */
+                }
+            //}
+
+            k_mutex_unlock(&ibeacon_state_mutex);
+        }
+    }
 }
 
 K_THREAD_DEFINE(calc_thread_id, CALC_STACKSIZE, calc_thread, NULL, NULL, NULL,

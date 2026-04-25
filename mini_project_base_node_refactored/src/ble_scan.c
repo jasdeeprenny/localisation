@@ -50,6 +50,7 @@ static void device_found(const bt_addr_le_t *addr, int8_t rssi,
     if (k_sem_count_get(&sniffer_mode_sem) == 0) {
         return;
     }
+    printk("I MEADE IT HE\n"); 
 
     char addr_str[BT_ADDR_LE_STR_LEN];
     bt_addr_le_to_str(addr, addr_str, sizeof(addr_str));
@@ -69,6 +70,12 @@ static void device_found(const bt_addr_le_t *addr, int8_t rssi,
 
 int ble_scan_init(void)
 {
+    int err = bt_enable(NULL);
+    if (err && err != -EALREADY) {
+        printk("Bluetooth init failed (err %d)\n", err);
+        return err;
+    }
+    
     struct bt_le_scan_param scan_param = {
         .type       = BT_LE_SCAN_TYPE_ACTIVE,
         .options    = BT_LE_SCAN_OPT_NONE,
@@ -76,7 +83,7 @@ int ble_scan_init(void)
         .window     = BT_GAP_SCAN_FAST_WINDOW,
     };
 
-    int err = bt_le_scan_start(&scan_param, device_found);
+    err = bt_le_scan_start(&scan_param, device_found);
     if (err) {
         printk("Start scanning failed (err %d)\n", err);
         return err;
