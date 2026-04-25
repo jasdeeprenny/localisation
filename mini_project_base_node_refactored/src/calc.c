@@ -48,8 +48,8 @@
 #define MIN_USABLE_DIST 			0.15f
 
 #define RSSI_ALPHA 					0.15f
-#define MIN_RSSI_DBM    			-85		// 85
-#define MAX_RSSI_DBM    			-30		// 30
+#define MIN_RSSI_DBM    			-85		
+#define MAX_RSSI_DBM    			-30		
 
 
 extern sys_dlist_t active_ibeacons;
@@ -426,7 +426,7 @@ static void send_location(float x_est, float y_est, const int8_t *rssi_array) {
 	k_msgq_put(&location_msgq, &location, K_NO_WAIT);
 }
 
-static laterationOut estimate_location_ls(void) {
+static laterationOut estimate_location_ls(const int8_t *rssi_array) {
 	// x = (A^T * A)^-1 * A^Tb
 	laterationOut out;
 
@@ -507,7 +507,7 @@ static laterationOut estimate_location_ls(void) {
 	printk_float("==>LSE location estimate (y):", y_est);
 
 	// Send location to usb comms thread (THIS SHOULD NOT BE HERE AND CALLED AFTER KF2D)
-	send_location(x_est, y_est);
+	send_location(x_est, y_est, rssi_array);
 
 	return out;
 }
@@ -570,20 +570,17 @@ static void calc_thread(void) {
 			build_weights(ref_beacon);
 			
 			if (build_matrix_A(ref_beacon) == true) {
-				latLocation = estimate_location_ls();	// this should return x_est y_est (and z?)
-
-				// printk("outside &kf2d = %p\n", &kf2d);
-				// printk_float("outside x0", kf2d.x[0]);
+				latLocation = estimate_location_ls(msg.rssi);	// this should return x_est y_est (and z?)
 
 				// calc_kf2d_step(x_est, y_est, &kf2d);
-    			// printk_float("BEFORE KFD2 kf->x[0] ", kf2d.x[0]);
+    			printk_float("BEFORE KFD2 kf->x[0] ", kf2d.x[0]);
 
-				// kfLocation = calc_kf2d_step(latLocation.x_est, latLocation.y_est, &kf2d);
+				kfLocation = calc_kf2d_step(latLocation.x_est, latLocation.y_est, &kf2d);
 				
-				// printk_float("AFTER KFD2 kf->x[0] ", kf2d.x[0]);
+				printk_float("AFTER KFD2 kf->x[0] ", kf2d.x[0]);
 
-				// printk_float("Kalman x: ", kfLocation.x_kal);
-				// printk_float("Kalman y: ", kfLocation.y_kal);
+				printk_float("Kalman x: ", kfLocation.x_kal);
+				printk_float("Kalman y: ", kfLocation.y_kal);
 				// send_location(kfLocation.x_kal, kfLocation.y_kal);
 
 			}
