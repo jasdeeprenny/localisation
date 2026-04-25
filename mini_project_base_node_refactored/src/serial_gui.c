@@ -9,7 +9,7 @@
 
 #define STACK_SIZE 1024
 #define PRIORITY 5
-#define MSG_SIZE 128
+#define MSG_SIZE 1024
 
 // USB CDC ACM device (USB serial to PC)
 const struct device *const uart_dev = DEVICE_DT_GET_ONE(zephyr_cdc_acm_uart);

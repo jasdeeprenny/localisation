@@ -232,17 +232,57 @@ static void build_weights(void) {
     k_mutex_unlock(&ibeacon_state_mutex);
 }
 
-static void send_location(float x_est, float y_est) {
+static void send_location(float x_est, float y_est, const int8_t *rssi_array) {
+
+	static bool first = true;
+    static float last_x = 0.0f;
+    static float last_y = 0.0f;
+    static int64_t start_time = 0;
+    static float total_distance = 0.0f;
+
+    int64_t now = k_uptime_get();
+
+    if (first) {
+        start_time = now;
+        last_x = x_est;
+        last_y = y_est;
+        first = false;
+    }
+
+    float dx = x_est - last_x;
+    float dy = y_est - last_y;
+    float step = sqrtf(dx * dx + dy * dy);
+
+    total_distance += step;
+
+    float elapsed_s = (now - start_time) / 1000.0f;
+    float avg_velocity = 0.0f;
+
+    if (elapsed_s > 0.0f) {
+        avg_velocity = total_distance / elapsed_s;
+    }
+
+    last_x = x_est;
+    last_y = y_est;
+
 	struct location_data location = {
-        .x_est = (int) (x_est * 1000000),
-        .y_est = (int) (y_est * 1000000),
-        .timestamp = k_uptime_get()
+        .x_est = (int) (last_x * 1000000),
+        .y_est = (int) (last_y * 1000000),
+        .timestamp = k_uptime_get(),
+		.avg_velocity = (int) (avg_velocity * 1000000),
+		.total_distance = (int) (total_distance * 1000000),
+		.beacons_len = NUM_KNOWN_NODES
     };
+
+	for (int i = 0; i < NUM_KNOWN_NODES; i++) {
+		location.beacons[i].name = static_nodes[i].name;
+		location.beacons[i].rssi = rssi_array[i];
+	}
 
 	k_msgq_put(&location_msgq, &location, K_NO_WAIT);
 }
 
-static void estimate_location_ls(void) {
+static void estimate_location_ls(const int8_t *rssi_array) {
 	// x = (A^T * A)^-1 * A^Tb
 
 	// calculate A^T * A
@@ -303,7 +343,7 @@ static void estimate_location_ls(void) {
 	printk_float("==>LSE location estimate (y):", y_est);
 
 	// Send location to usb comms thread
-	send_location(x_est, y_est);
+	send_location(x_est, y_est, rssi_array);
 }
 
 static void calc_thread(void) {
@@ -318,7 +358,7 @@ static void calc_thread(void) {
 			build_weights();
 			
 			if (build_matrix_A() == true) {
-				estimate_location_ls();
+				estimate_location_ls(msg.rssi);
 			}
 		}
 	}

@@ -53,10 +53,10 @@ class DashboardClient:
                 p = p.field("timestamp_ms", int(data["timestamp"]))
 
             if "avg_velocity" in data:
-                p = p.field("avg_velocity", float(data["avg_velocity"]))
+                p = p.field("avg_velocity", float(data["avg_velocity"]) / SCALE)
 
-            if "distance" in data:
-                p = p.field("distance", float(data["distance"]))
+            if "total_distance" in data:
+                p = p.field("distance", float(data["total_distance"]) / SCALE)
 
             self.write_api.write(
                 bucket=INFLUX_BUCKET,

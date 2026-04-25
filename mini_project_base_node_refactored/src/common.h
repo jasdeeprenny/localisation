@@ -32,10 +32,19 @@ struct rssi_snapshot_msg {
     int8_t rssi[NUM_KNOWN_NODES];
 };
 
+struct beacon_rssi_data {
+    const char *name;
+    int rssi;
+};
+
 struct location_data {
     int x_est;
     int y_est;
     int64_t timestamp;
+    int avg_velocity;
+    int total_distance;
+    struct beacon_rssi_data beacons[NUM_KNOWN_NODES];
+    size_t beacons_len;
 };
 
 /* Global Variables & IPC */
