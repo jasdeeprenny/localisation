@@ -597,7 +597,7 @@ static void calc_thread(void)
             rssi_to_dist(msg.rssi);
             ref_beacon = choose_reference_beacon();
 
-            //if (ref_beacon != NULL) {
+            if (ref_beacon != NULL) {
                 build_vector_b(ref_beacon);
                 build_weights(ref_beacon);
 
@@ -616,7 +616,7 @@ static void calc_thread(void)
                      * send_location(kfLocation.x_kal, kfLocation.y_kal, msg.rssi);
                      */
                 }
-            //}
+            }
 
             k_mutex_unlock(&ibeacon_state_mutex);
         }
