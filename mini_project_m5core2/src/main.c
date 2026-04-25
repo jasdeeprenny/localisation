@@ -25,7 +25,7 @@
 #define COORD_X_MIN    0.0
 #define COORD_X_MAX    3.4
 #define COORD_Y_MIN    0.0
-#define COORD_Y_MAX    7.0
+#define COORD_Y_MAX    8.3
 
 #define CANVAS_X       12
 #define CANVAS_Y       12
@@ -38,16 +38,19 @@
 struct position {
     int32_t x;
     int32_t y;
-    int32_t z;
+    int32_t x_k;
+    int32_t y_k;
 };
 
 static const struct json_obj_descr position_descr[] = {
     JSON_OBJ_DESCR_PRIM(struct position, x, JSON_TOK_NUMBER),
     JSON_OBJ_DESCR_PRIM(struct position, y, JSON_TOK_NUMBER),
-    JSON_OBJ_DESCR_PRIM(struct position, z, JSON_TOK_NUMBER),
+    JSON_OBJ_DESCR_PRIM(struct position, x_k, JSON_TOK_NUMBER),
+    JSON_OBJ_DESCR_PRIM(struct position, y_k, JSON_TOK_NUMBER),
 };
 
 static lv_obj_t *dot;
+static lv_obj_t *dot_k;
 static lv_obj_t *label_mode;
 static lv_obj_t *label_packet;
 static lv_obj_t *label_wifi;
@@ -104,21 +107,23 @@ static void set_dimension_labels_visible(bool visible)
     }
 }
 
-static void show_xyz_mode(double px, double py, double pz)
+static void show_xy_mode(double px, double py, double px_k, double py_k)
 {
-    char xyz_str[64];
+    char xy_str[128];
 
-    snprintf(xyz_str, sizeof(xyz_str),
-             "X: %d.%02d m | Y: %d.%02d m | Z: %d.%02d m",
-             (int)px, abs((int)(px * 100) % 100),
-             (int)py, abs((int)(py * 100) % 100),
-             (int)pz, abs((int)(pz * 100) % 100));
+    snprintf(xy_str, sizeof(xy_str),
+            "#ffff00 X: %d.%02d m | Y: %d.%02d m# | X_k: %d.%02d m | Y_k: %d.%02d m",
+            (int)px, abs((int)(px * 100) % 100),
+            (int)py, abs((int)(py * 100) % 100),
+            (int)px_k, abs((int)(px_k * 100) % 100),
+            (int)py_k, abs((int)(py_k * 100) % 100));
 
-    lv_label_set_text(label_mode, xyz_str);
+    lv_label_set_text(label_mode, xy_str);
 
     set_beacon_dots_visible(true);
     set_dimension_labels_visible(true);
     lv_obj_clear_flag(dot, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(dot_k, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(label_packet, LV_OBJ_FLAG_HIDDEN);
 
     lv_task_handler();
@@ -139,6 +144,7 @@ static void show_sniffer_mode(const char *src_ip, uint16_t src_port, const char 
     set_beacon_dots_visible(false);
     set_dimension_labels_visible(false);
     lv_obj_add_flag(dot, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(dot_k, LV_OBJ_FLAG_HIDDEN);    
     lv_obj_clear_flag(label_packet, LV_OBJ_FLAG_HIDDEN);
 
     lv_task_handler();
@@ -361,16 +367,19 @@ static void udp_receive_loop(void)
         if (parse_ret >= 0) {
             double px = pos.x / 1000.0;
             double py = pos.y / 1000.0;
-            double pz = pos.z / 1000.0;
+            double px_k = pos.x_k / 1000.0;
+            double py_k = pos.y_k / 1000.0;
 
-            printk("XYZ packet from %s:%u -> x=%d.%03d y=%d.%03d z=%d.%03d\n",
+            printk("packet from %s:%u -> x=%d.%03d y=%d.%03d x_k=%d.%03d y_k=%d.%03d\n",
                    src_ip, src_port,
                    (int)px, abs((int)(px * 1000) % 1000),
                    (int)py, abs((int)(py * 1000) % 1000),
-                   (int)pz, abs((int)(pz * 1000) % 1000));
+                   (int)px_k, abs((int)(px_k * 1000) % 1000),
+                   (int)py_k, abs((int)(py_k * 1000) % 1000));
 
             lv_obj_set_pos(dot, coord_to_screen_x(py), coord_to_screen_y(px));
-            show_xyz_mode(px, py, pz);
+            lv_obj_set_pos(dot, coord_to_screen_x(py_k), coord_to_screen_y(px_k));
+            show_xy_mode(px, py, px_k, py_k);
         } else {
             printk("[SNIFFER] %s:%u -> %s\n", src_ip, src_port, buf);
             show_sniffer_mode(src_ip, src_port, buf);
@@ -416,7 +425,7 @@ int main(void)
     create_beacon_dot(screen, CANVAS_X + CANVAS_W / 2, CANVAS_Y + CANVAS_H / 2);
 
     label_y_dim = lv_label_create(screen);
-    lv_label_set_text(label_y_dim, "7 m x 3.5 m");
+    lv_label_set_text(label_y_dim, "8.3 m x 3.4 m");
     lv_obj_set_style_text_color(label_y_dim, lv_color_white(), 0);
     lv_obj_align_to(label_y_dim, border_line, LV_ALIGN_OUT_BOTTOM_MID, 0, 6);
 
@@ -427,13 +436,21 @@ int main(void)
 
     dot = lv_obj_create(screen);
     lv_obj_set_size(dot, DOT_SIZE, DOT_SIZE);
-    lv_obj_set_style_bg_color(dot, lv_color_make(255, 80, 80), 0);
+    lv_obj_set_style_bg_color(dot, lv_color_make(255, 255, 0), 0); // yellow
     lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_border_width(dot, 0, 0);
     lv_obj_set_pos(dot, coord_to_screen_x(0.0), coord_to_screen_y(0.0));
 
+    dot_k = lv_obj_create(screen);
+    lv_obj_set_size(dot_k, DOT_SIZE, DOT_SIZE);
+    lv_obj_set_style_bg_color(dot_k, lv_color_make(255, 0, 0), 0); // red
+    lv_obj_set_style_radius(dot_k, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_border_width(dot_k, 0, 0);
+    lv_obj_set_pos(dot_k, coord_to_screen_x(0.0), coord_to_screen_y(0.0));
+
     label_mode = lv_label_create(screen);
-    lv_label_set_text(label_mode, "X: -- m | Y: -- m | Z: -- m");
+    lv_label_set_text(label_mode, "#ffff00 X: -- m | Y: -- m# | X_k: -- m | Y_k: -- m");
+    lv_label_set_recolor(label_mode, true);
     lv_obj_set_style_text_color(label_mode, lv_color_make(255, 0, 0), 0);
     lv_obj_set_width(label_mode, 300);
     lv_obj_set_style_text_align(label_mode, LV_TEXT_ALIGN_CENTER, 0);
