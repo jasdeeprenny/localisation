@@ -5,11 +5,12 @@ import tkinter as tk
 import socket
 from influxdb_client import InfluxDBClient, Point
 from influxdb_client.client.write_api import SYNCHRONOUS
+from tkinter import ttk
 
 SCALE = 1000000.0
 M5_SCALE = 1000
-GRID_W_M = 3.2
-GRID_H_M = 8.5
+GRID_W_M = 3.4
+GRID_H_M = 8.3
 PX_PER_M = 80
 GRID_MARGIN_PX = 20
 
@@ -153,6 +154,32 @@ class GUI:
             outline="yellow"
         )
 
+        self.sniffer_label = tk.Label(info, text="Sniffer mode beacons:")
+        self.sniffer_label.pack(anchor="w", pady=(10, 0))
+
+        self.sniffer_table = ttk.Treeview(
+            info,
+            columns=("name", "mac", "major", "minor", "rssi"),
+            show="headings",
+            height=13
+        )
+
+        self.sniffer_table.heading("name", text="Name")
+        self.sniffer_table.heading("mac", text="MAC")
+        self.sniffer_table.heading("major", text="Major")
+        self.sniffer_table.heading("minor", text="Minor")
+        self.sniffer_table.heading("rssi", text="RSSI")
+
+        self.sniffer_table.column("name", width=70)
+        self.sniffer_table.column("mac", width=140)
+        self.sniffer_table.column("major", width=70)
+        self.sniffer_table.column("minor", width=70)
+        self.sniffer_table.column("rssi", width=70)
+
+        self.sniffer_table.pack(anchor="w", pady=5)
+
+        self.sniffer_rows = {}
+
     def draw_grid(self):
         step_px = int(0.5 * PX_PER_M)
 
@@ -249,14 +276,35 @@ class GUI:
         if self.dashboard:
             self.dashboard.send(data, x_clamped, y_clamped)
 
+    def handle_sniffer(self, data):
+        name = data.get("name", "unknown")
+        mac = data.get("mac_addr", "-")
+        major = data.get("major", "-")
+        minor = data.get("minor", "-")
+        rssi = data.get("rssi", "-")
+
+        values = (name, mac, major, minor, rssi)
+
+        if name in self.sniffer_rows:
+            self.sniffer_table.item(self.sniffer_rows[name], values=values)
+        else:
+            row_id = self.sniffer_table.insert("", "end", values=values)
+            self.sniffer_rows[name] = row_id
+
     def poll_serial(self):
         try:
             line = self.ser.readline().decode(errors="ignore").strip()
 
             if line.startswith("{"):
                 try:
+
                     data = json.loads(line)
-                    self.handle_location(data)
+
+                    if data.get("type") == "sniffer":
+                        self.handle_sniffer(data)
+                    else:
+                        self.handle_location(data)
+                    
                 except (json.JSONDecodeError, KeyError) as e:
                     print("Ignored invalid JSON:", line, e)
 

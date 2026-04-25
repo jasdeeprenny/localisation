@@ -34,15 +34,21 @@ static void device_found(const bt_addr_le_t *addr, int8_t rssi,
 
     for (size_t i = 0; i < NUM_KNOWN_NODES; i++) {
         if (strncmp(addr_str, static_nodes[i].mac_addr, 17) == 0) {
-            printk("Beacon %s | MAC: %s | major: %u | minor: %u | RSSI: %d dBm\n",
-                   static_nodes[i].name,
-                   static_nodes[i].mac_addr,
-                   static_nodes[i].major,
-                   static_nodes[i].minor,
-                   rssi);
+            struct sniffer_data msg = {
+                .type = "sniffer",
+                .name = static_nodes[i].name,
+                .mac_addr = static_nodes[i].mac_addr,
+                .major = static_nodes[i].major,
+                .minor = static_nodes[i].minor,
+                .rssi = rssi,
+                .timestamp = k_uptime_get(),
+            };
+
+            k_msgq_put(&sniffer_msgq, &msg, K_NO_WAIT);
             return;
         }
     }
+     
 }
 
 int ble_scan_init(void)

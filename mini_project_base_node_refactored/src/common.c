@@ -35,5 +35,12 @@ K_MSGQ_DEFINE(
     4
 );
 
+K_MSGQ_DEFINE(
+    sniffer_msgq,
+    sizeof(struct sniffer_data),
+    10,
+    4
+);
+
 K_SEM_DEFINE(sniffer_mode_sem, 0, 1);
 K_SEM_DEFINE(localise_mode_sem, 1, 1);
