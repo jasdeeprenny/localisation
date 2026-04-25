@@ -17,7 +17,7 @@
 
 // constants used to configure kf2d lib
 #define GRID_WIDTH_M                 3.4f
-#define GRID_HEIGHT_M                7.0f
+#define GRID_HEIGHT_M                8.3f
 
 #define KF_START_X_M                 0.3f
 #define KF_START_Y_M                 1.0f
@@ -35,8 +35,8 @@
 #define KF_Q_ACCEL_VAR               1.0f
 
 // Replace this once i measure multilat error
-#define KF_R_X_VAR                   (0.60f * 0.60f)
-#define KF_R_Y_VAR                   (0.60f * 0.60f)
+#define KF_R_X_VAR                   (0.1f * 0.1f)
+#define KF_R_Y_VAR                   (0.1f * 0.1f)
 
 #define KF_MIN_DT_S                  0.02f
 #define KF_MAX_DT_S                  1.00f
@@ -44,7 +44,6 @@
 #define KF_GRID_MARGIN_M             0.5f
 #define KF_MAX_INNOVATION_M          2.0f
 
-#define LOC_WINDOW_SIZE				5
 #define MIN_USABLE_DIST 			0.15f
 
 #define RSSI_ALPHA 					0.15f
@@ -119,7 +118,7 @@ void calc_kf2d_init(void) {
 	// 	printk_float("IN CALC kf->x[0] ", kf2d.x[0]);
 	// }
 		kf2d_init(&kf2d, &config);
-		printk_float("IN CALC kf->x[0] ", kf2d.x[0]);
+		// printk_float("IN CALC kf->x[0] ", kf2d.x[0]);
 
 
 
@@ -512,7 +511,7 @@ static laterationOut estimate_location_ls(const int8_t *rssi_array) {
 	printk_float("==>LSE location estimate (y):", y_est);
 
 	// Send location to usb comms thread (THIS SHOULD NOT BE HERE AND CALLED AFTER KF2D)
-	send_location(x_est, y_est, rssi_array);
+	// send_location(x_est, y_est, rssi_array);
 
 	return out;
 }
@@ -603,17 +602,17 @@ static void calc_thread(void)
                 if (build_matrix_A(ref_beacon) == true) {
                     latLocation = estimate_location_ls(msg.rssi);
 
-                    /*
-                     * Later, when Kalman is ready, uncomment this:
-                     *
-                     * kfLocation = calc_kf2d_step(
-                     *     latLocation.x_est,
-                     *     latLocation.y_est,
-                     *     &kf2d
-                     * );
-                     *
-                     * send_location(kfLocation.x_kal, kfLocation.y_kal, msg.rssi);
-                     */
+                    kfLocation = calc_kf2d_step(
+						latLocation.x_est,
+						latLocation.y_est,
+						&kf2d
+					);
+
+					printk_float("==>KF location estimate (x):", kfLocation.x_kal);
+					printk_float("==>KF location estimate (y):", kfLocation.x_kal);
+
+                    send_location(kfLocation.x_kal, kfLocation.y_kal, msg.rssi);
+
                 }
             }
 

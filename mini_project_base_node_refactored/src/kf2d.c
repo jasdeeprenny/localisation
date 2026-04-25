@@ -9,9 +9,9 @@
 
 kf2dOut calc_kf2d_step(float x_est, float y_est, Kf2d *kf2d) {
     // printk_float("kf->config.start_x_m ", kf2d->config.start_x_m);
-    printk_float("IN FXN kf2d->x[0]", kf2d->x[0]);
-    printk("inside kf2d ptr = %p\n", kf2d);
-    printk_float("inside x0", kf2d->x[0]);
+    // printk_float("IN FXN kf2d->x[0]", kf2d->x[0]);
+    // printk("inside kf2d ptr = %p\n", kf2d);
+    // printk_float("inside x0", kf2d->x[0]);
 
     int64_t curr_time = k_uptime_get();
     float dt;
@@ -37,8 +37,14 @@ kf2dOut calc_kf2d_step(float x_est, float y_est, Kf2d *kf2d) {
         out.x_kal = x_est;
         out.y_kal = y_est;
 
-        printk_float("First step x: ", out.x_kal);
-        printk_float("First step y: ", out.y_kal);
+        kf2d->x[2] = 0.0f;
+        kf2d->x[3] = 0.0f;
+
+        out.x_kal = kf2d->x[0];
+        out.y_kal = kf2d->x[1];
+
+        // printk_float("First step x: ", out.x_kal);
+        // printk_float("First step y: ", out.y_kal);
 
         return out;
     }
@@ -163,7 +169,7 @@ kf2dOut calc_kf2d_step(float x_est, float y_est, Kf2d *kf2d) {
 
     if (detS == 0) {
         printk("Cannot invert S\n");
-        return;    // handle this
+        return out;    // handle this
     }
 
     float invS00 =  S[1][1] / detS;
@@ -181,11 +187,11 @@ kf2dOut calc_kf2d_step(float x_est, float y_est, Kf2d *kf2d) {
     }
 
     // --- Update States --- ##########
-    // update next state
-    // for (int i = 0; i < STATE_VECTOR_LEN; i++) {
-    //     kf2d->x[i] += K[i][0] * measurement_err[0]
-    //             + K[i][1] * measurement_err[1];
-    // }
+    update next state
+    for (int i = 0; i < STATE_VECTOR_LEN; i++) {
+        kf2d->x[i] += K[i][0] * measurement_err[0]
+                + K[i][1] * measurement_err[1];
+    }
 
     // update covariance P = (1 - KH)P_pred
     float P_pred_copy[STATE_VECTOR_LEN][STATE_VECTOR_LEN] = {0};
@@ -220,30 +226,23 @@ kf2dOut calc_kf2d_step(float x_est, float y_est, Kf2d *kf2d) {
 
 void kf2d_init(Kf2d *kf, const Kf2dConfig *config)
 {
-    // if (kf == NULL) {
-    //     return;
-    // }
-
-    // memset(kf, 0, sizeof(*kf));
-
-    if (config != NULL) {
-        kf->config = *config;
-    } else {
-        // ERROR HANDLE
+    if (kf == NULL || config == NULL) {
         return;
     }
+
+    memset(kf, 0, sizeof(*kf));
 
     // Initial state:
     // x = start_x
     // y = start_y
     // vx = 0
     // vy = 0
-    printk("KFD2 INIT\n");
+    // printk("KFD2 INIT\n");
     kf->x[0] = kf->config.start_x_m;       
     kf->x[1] = kf->config.start_y_m;        
     kf->x[2] = 0.0f;
     kf->x[3] = 0.0f;
-    printk_float("IN INIT kf->x[0] ", kf->x[0]);
+    // printk_float("IN INIT kf->x[0] ", kf->x[0]);
 
 
     // Initial covariance matrix P
