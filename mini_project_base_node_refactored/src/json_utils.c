@@ -9,6 +9,8 @@ static const struct json_obj_descr beacon_descr[] = {
 static const struct json_obj_descr location_descr[] = {
     JSON_OBJ_DESCR_PRIM(struct location_data, x_est, JSON_TOK_NUMBER),
     JSON_OBJ_DESCR_PRIM(struct location_data, y_est, JSON_TOK_NUMBER),
+    JSON_OBJ_DESCR_PRIM(struct location_data, x_kal, JSON_TOK_NUMBER),
+    JSON_OBJ_DESCR_PRIM(struct location_data, y_kal, JSON_TOK_NUMBER),
     JSON_OBJ_DESCR_PRIM(struct location_data, timestamp, JSON_TOK_INT64),
     JSON_OBJ_DESCR_PRIM(struct location_data, avg_velocity, JSON_TOK_NUMBER),
     JSON_OBJ_DESCR_PRIM(struct location_data, total_distance, JSON_TOK_NUMBER),

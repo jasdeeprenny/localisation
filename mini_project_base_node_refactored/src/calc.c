@@ -380,7 +380,7 @@ static void build_weights(struct active_ibeacon_node *ref_beacon) {
     // k_mutex_unlock(&ibeacon_state_mutex);
 }
 
-static void send_location(float x_est, float y_est, const int8_t *rssi_array) {
+static void send_location(float x_est, float y_est, float x_kal, float y_kal, const int8_t *rssi_array) {
 
 	static bool first = true;
     static float last_x = 0.0f;
@@ -392,13 +392,13 @@ static void send_location(float x_est, float y_est, const int8_t *rssi_array) {
 
     if (first) {
         start_time = now;
-        last_x = x_est;
-        last_y = y_est;
+        last_x = x_kal;
+        last_y = y_kal;
         first = false;
     }
 
-    float dx = x_est - last_x;
-    float dy = y_est - last_y;
+    float dx = x_kal - last_x;
+    float dy = y_kal - last_y;
     float step = sqrtf(dx * dx + dy * dy);
 
     total_distance += step;
@@ -410,12 +410,14 @@ static void send_location(float x_est, float y_est, const int8_t *rssi_array) {
         avg_velocity = total_distance / elapsed_s;
     }
 
-    last_x = x_est;
-    last_y = y_est;
+    last_x = x_kal;
+    last_y = y_kal;
 
 	struct location_data location = {
-        .x_est = (int) (last_x * 1000000),
-        .y_est = (int) (last_y * 1000000),
+        .x_est = (int) (x_est * 1000000),
+        .y_est = (int) (y_est * 1000000),
+		.x_kal = (int) (last_x * 1000000),
+		.y_kal = (int) (last_y * 1000000),
         .timestamp = k_uptime_get(),
 		.avg_velocity = (int) (avg_velocity * 1000000),
 		.total_distance = (int) (total_distance * 1000000),
@@ -511,7 +513,6 @@ static laterationOut estimate_location_ls(const int8_t *rssi_array) {
 	printk_float("==>LSE location estimate (y):", y_est);
 
 	// Send location to usb comms thread (THIS SHOULD NOT BE HERE AND CALLED AFTER KF2D)
-	// send_location(x_est, y_est, rssi_array);
 
 	return out;
 }
@@ -611,7 +612,7 @@ static void calc_thread(void)
 					printk_float("==>KF location estimate (x):", kfLocation.x_kal);
 					printk_float("==>KF location estimate (y):", kfLocation.x_kal);
 
-                    send_location(kfLocation.x_kal, kfLocation.y_kal, msg.rssi);
+                    send_location(latLocation.x_est, latLocation.y_est, kfLocation.x_kal, kfLocation.y_kal, msg.rssi);
 
                 }
             }

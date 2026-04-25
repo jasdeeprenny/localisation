@@ -42,6 +42,8 @@ struct beacon_rssi_data {
 struct location_data {
     int x_est;
     int y_est;
+    int x_kal;
+    int y_kal;
     int64_t timestamp;
     int avg_velocity;
     int total_distance;

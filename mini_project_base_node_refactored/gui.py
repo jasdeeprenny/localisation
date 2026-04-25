@@ -94,14 +94,15 @@ class M5Client:
         self.addr = (ip, port)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
-    def send_location(self, x_m, y_m):
+    def send_location(self, x_m, y_m, x_kal, y_kal):
         if not self.enabled:
             return
 
         payload = json.dumps({
             "x": int(x_m * M5_SCALE),
             "y": int(y_m * M5_SCALE),
-            "z": 0,
+            "x_k": int(x_kal * M5_SCALE),
+            "y_k": int(y_kal * M5_SCALE)
         })
 
         try:
@@ -152,6 +153,13 @@ class GUI:
             0, 0, 0, 0,
             fill="yellow",
             outline="yellow"
+        )
+
+        self.kalman_dot_radius = 6
+        self.kalman_dot = self.canvas.create_oval(
+            0, 0, 0, 0,
+            fill="red",
+            outline="red"
         )
 
         self.sniffer_label = tk.Label(info, text="Sniffer mode beacons:")
@@ -253,16 +261,30 @@ class GUI:
             y_px + self.dot_radius,
         )
 
+    def update_kalman_dot(self, x_m, y_m):
+        x_px, y_px = self.to_canvas_coords(x_m, y_m)
+
+        self.canvas.coords(
+            self.kalman_dot,
+            x_px - self.kalman_dot_radius,
+            y_px - self.kalman_dot_radius,
+            x_px + self.kalman_dot_radius,
+            y_px + self.kalman_dot_radius,
+        )
+
     def handle_location(self, data):
         x = data["x_est"] / SCALE
         y = data["y_est"] / SCALE
+        x_kal = data["x_kal"] / SCALE
+        y_kal = data["y_kal"] / SCALE
+
         timestamp_ms = data["timestamp"]
 
         self.timestamp_label.config(
             text=f"Timestamp: {timestamp_ms / 1000.0:.2f} s"
         )
         self.coord_label.config(
-            text=f"x = {x:.3f} m    y = {y:.3f} m"
+            text=f"LS: x={x:.3f}, y={y:.3f} | KF: x={x_kal:.3f}, y={y_kal:.3f}"
         )
 
         x_clamped = max(0.0, min(GRID_W_M, x))
@@ -270,11 +292,16 @@ class GUI:
 
         self.update_dot(x_clamped, y_clamped)
 
+        x_kal_clamped = max(0.0, min(GRID_W_M, x_kal))
+        y_kal_clamped = max(0.0, min(GRID_H_M, y_kal))
+
+        self.update_kalman_dot(x_kal_clamped, y_kal_clamped)
+
         if self.m5:
-            self.m5.send_location(x_clamped, y_clamped)
+            self.m5.send_location(x_clamped, y_clamped, x_kal_clamped, y_kal_clamped)
         
         if self.dashboard:
-            self.dashboard.send(data, x_clamped, y_clamped)
+            self.dashboard.send(data, x_kal_clamped, y_kal_clamped)
 
     def handle_sniffer(self, data):
         name = data.get("name", "unknown")
