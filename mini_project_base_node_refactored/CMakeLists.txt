@@ -9,6 +9,7 @@ target_sources(app PRIVATE
     src/common.c
     src/calc.c 
     src/ble_nus_central.c 
+    src/ble_scan.c
     src/base_shell.c
     src/json_utils.c
     src/serial_gui.c

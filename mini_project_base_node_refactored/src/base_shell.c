@@ -8,6 +8,11 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/shell/shell.h>
+
+#include <zephyr/bluetooth/bluetooth.h>
+#include "ble_scan.h"
+#include "ble_nus_central.h"
+
 #include <string.h>
 
 #include "common.h"
@@ -190,31 +195,28 @@ static int base_mode_cmds(const struct shell *sh, size_t argc, char **argv) {
     if (strcmp(argv[1], "sniff") == 0) {
         shell_print(sh, "Switching to sniffer mode...");
 
-        /* Take the localise semaphore to stop the localise thread, then wake
-         * the sniffer thread. K_NO_WAIT so the shell doesn't block if localise
-         * is already inactive (sem already at 0). */
         k_sem_take(&localise_mode_sem, K_NO_WAIT);
         k_sem_give(&sniffer_mode_sem);
+
+        bt_le_scan_stop();
+        ble_scan_init();
 
     } else if (strcmp(argv[1], "localise") == 0) {
         shell_print(sh, "Switching to localise mode...");
 
-        /* Take the sniffer semaphore to stop the sniffer thread, then wake
-         * the localise thread. K_NO_WAIT so the shell doesn't block if sniff
-         * is already inactive (sem already at 0). */
         k_sem_take(&sniffer_mode_sem, K_NO_WAIT);
         k_sem_give(&localise_mode_sem);
+
+        bt_le_scan_stop();
+        ble_nus_central_init();
 
     } else if (strcmp(argv[1], "idle") == 0) {
         shell_print(sh, "Switching to idle mode...");
 
-        /*
-         * Stop both running modes.
-         * This prevents sniffer/localise threads from printing
-         */
         k_sem_take(&sniffer_mode_sem, K_NO_WAIT);
         k_sem_take(&localise_mode_sem, K_NO_WAIT);
 
+        bt_le_scan_stop();
     } else {
         shell_error(sh, "Invalid mode. Usage: base <sniff|localise|idle>");
         return -EINVAL;

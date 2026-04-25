@@ -199,11 +199,10 @@ static void rssi_to_dist(const int8_t *rssi_array)
 
         ibeacon_nodes[i].rssi_dist = dist;
 
-        
-        printk("[%s] raw=%d filtered=", ibeacon_nodes[i].metadata_entry->name, raw_rssi);
-        printk_float("", ibeacon_nodes[i].filtered_rssi);
-        printk(" dist=");
-        printk_float("", ibeacon_nodes[i].rssi_dist);
+        // printk("[%s] raw=%d filtered=", ibeacon_nodes[i].metadata_entry->name, raw_rssi);
+        // printk_float("", ibeacon_nodes[i].filtered_rssi);
+        // printk(" dist=");
+        // printk_float("", ibeacon_nodes[i].rssi_dist);
         
     }
 }

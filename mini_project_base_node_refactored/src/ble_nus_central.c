@@ -441,7 +441,7 @@ int ble_nus_central_init(void)
     int err;
 
     err = bt_enable(NULL);
-    if (err) {
+    if (err && err != -EALREADY) {
         printk("Bluetooth init failed (err %d)\n", err);
         return err;
     }
