@@ -26,6 +26,8 @@ struct active_ibeacon_node {
     sys_dnode_t link;
     const struct static_node *metadata_entry;
     float rssi_dist;
+    bool rssi_filter_init;
+    float filtered_rssi;
 };
 
 struct rssi_snapshot_msg {

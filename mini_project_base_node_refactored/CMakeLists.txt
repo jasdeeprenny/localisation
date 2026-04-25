@@ -12,5 +12,6 @@ target_sources(app PRIVATE
     src/base_shell.c
     src/json_utils.c
     src/serial_gui.c
+    src/kf2d.c
 )
 target_include_directories(app PRIVATE src)
