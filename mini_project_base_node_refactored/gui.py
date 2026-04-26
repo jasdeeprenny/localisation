@@ -106,6 +106,7 @@ class M5Client:
         })
 
         try:
+            print(payload)
             self.sock.sendto(payload.encode(), self.addr)
         except OSError as e:
             print("M5 send error:", e)

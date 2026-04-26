@@ -187,7 +187,7 @@ kf2dOut calc_kf2d_step(float x_est, float y_est, Kf2d *kf2d) {
     }
 
     // --- Update States --- ##########
-    update next state
+    // update next state
     for (int i = 0; i < STATE_VECTOR_LEN; i++) {
         kf2d->x[i] += K[i][0] * measurement_err[0]
                 + K[i][1] * measurement_err[1];

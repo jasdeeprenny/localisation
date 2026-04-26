@@ -27,7 +27,6 @@ static void device_found(const bt_addr_le_t *addr, int8_t rssi,
     if (k_sem_count_get(&sniffer_mode_sem) == 0) {
         return;
     }
-    printk("I MEADE IT HE\n"); 
 
     char addr_str[BT_ADDR_LE_STR_LEN];
     bt_addr_le_to_str(addr, addr_str, sizeof(addr_str));
