@@ -221,5 +221,5 @@ static int base_mode_cmds(const struct shell *sh, size_t argc, char **argv) {
 }
 
 /* base shell commands */
-SHELL_CMD_ARG_REGISTER(base, NULL, "base commands. Usage: base <sniff|localise>",
+SHELL_CMD_ARG_REGISTER(base, NULL, "base commands. Usage: base <sniff|localise|idle>",
                         base_mode_cmds, 2, 0);
