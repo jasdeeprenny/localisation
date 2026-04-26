@@ -104,9 +104,9 @@ void scanner_thread_fn(void)
         
         k_mutex_lock(&rssi_mutex, K_FOREVER);
         memcpy(payload.rssis, current_rssis, NUM_KNOWN_NODES);
-        for (int i = 0; i < NUM_KNOWN_NODES; i++) {
-            current_rssis[i] = RSSI_NO_SIGNAL;
-        }
+        // for (int i = 0; i < NUM_KNOWN_NODES; i++) {
+        //     current_rssis[i] = RSSI_NO_SIGNAL;
+        // }
         k_mutex_unlock(&rssi_mutex);
 
         k_msgq_put(&rssi_msgq, &payload, K_NO_WAIT);

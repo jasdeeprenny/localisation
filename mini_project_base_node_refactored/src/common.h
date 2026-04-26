@@ -55,8 +55,8 @@ struct sniffer_data {
     const char *type;
     const char *name;
     const char *mac_addr;
-    uint16_t major;
-    uint16_t minor;
+    int major;
+    int minor;
     int rssi;
     int64_t timestamp;
 };

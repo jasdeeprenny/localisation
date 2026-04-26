@@ -43,6 +43,6 @@ typedef struct {
 } kf2dOut;
 
 kf2dOut calc_kf2d_step(float x_est, float y_est, Kf2d *kf2d);
-void kf2d_init(Kf2d *kf, const Kf2dConfig *config);
+void kf2d_init(Kf2d *kf, Kf2dConfig *config);
 
 #endif

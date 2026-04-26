@@ -106,7 +106,7 @@ class M5Client:
         })
 
         try:
-            print(payload)
+            # print(payload)
             self.sock.sendto(payload.encode(), self.addr)
         except OSError as e:
             print("M5 send error:", e)
@@ -114,7 +114,9 @@ class M5Client:
 class GUI:
     def __init__(self, root, serial_port, m5_client=None, dashboard=None):
         self.root = root
-        self.ser = serial.Serial(serial_port, 115200, timeout=0.1)
+        self.serial_port = serial_port
+        self.ser = None
+        self.connect_serial()
         self.m5 = m5_client
         self.dashboard = dashboard
 
@@ -318,26 +320,52 @@ class GUI:
         else:
             row_id = self.sniffer_table.insert("", "end", values=values)
             self.sniffer_rows[name] = row_id
+            
+    def connect_serial(self):
+        try:
+            if self.ser is not None:
+                try:
+                    self.ser.close()
+                except Exception:
+                    pass
+
+            self.ser = serial.Serial(self.serial_port, 115200, timeout=0.1)
+            print("Serial connected:", self.serial_port)
+
+        except serial.SerialException as e:
+            print("Serial reconnect failed:", e)
+            self.ser = None
 
     def poll_serial(self):
+        if self.ser is None or not self.ser.is_open:
+            self.connect_serial()
+            self.root.after(1000, self.poll_serial)
+            return
+
         try:
             line = self.ser.readline().decode(errors="ignore").strip()
 
             if line.startswith("{"):
                 try:
-
                     data = json.loads(line)
 
                     if data.get("type") == "sniffer":
                         self.handle_sniffer(data)
                     else:
                         self.handle_location(data)
-                    
+
                 except (json.JSONDecodeError, KeyError) as e:
                     print("Ignored invalid JSON:", line, e)
 
-        except Exception as e:
+        except (serial.SerialException, OSError) as e:
             print("Serial error:", e)
+
+            try:
+                self.ser.close()
+            except Exception:
+                pass
+
+            self.ser = None
 
         self.root.after(50, self.poll_serial)
 
@@ -388,7 +416,7 @@ if __name__ == "__main__":
 #     # 30 seconds of sniffer packets
 #     sniffer_start = time.time()
 #     sniffer_count = 0
-#     while time.time() - sniffer_start < 30:
+#     while time.time() - sniffer_start < 30
 #         payload = (
 #             f"SNIFFER TEST packet={sniffer_count} "
 #             f"src=python_demo rssi={-40 - (sniffer_count % 20)} "

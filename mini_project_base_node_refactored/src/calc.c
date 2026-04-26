@@ -20,36 +20,36 @@
 #define GRID_HEIGHT_M                8.3f
 
 // starting position
-#define KF_START_X_M                 0.3f
+#define KF_START_X_M                 1.0f
 #define KF_START_Y_M                 1.0f
 
 // uncertainty about startup x, y, vx, vy (variance)
-#define KF_P0_X_VAR                  (0.10f * 0.10f)
-#define KF_P0_Y_VAR                  (0.10f * 0.10f)
+#define KF_P0_X_VAR                  (1.0f * 1.0f)
+#define KF_P0_Y_VAR                  (1.0f * 1.0f)
 #define KF_P0_VX_VAR                 (1.00f * 1.00f)
 #define KF_P0_VY_VAR                 (1.00f * 1.00f)
 
-#define MAX_USABLE_DIST				12.0f
+#define MAX_USABLE_DIST				8.0f
 
 // Tune
 // Larger = faster response, more jitter.
 // Smaller = smoother, more lag.
-#define KF_Q_ACCEL_VAR               1.0f
+#define KF_Q_ACCEL_VAR               0.5f
 
 // measurement position variance
-#define KF_R_X_VAR                   (0.1f * 0.1f)
-#define KF_R_Y_VAR                   (0.1f * 0.1f)
+#define KF_R_X_VAR                   (1.5f * 1.5f)
+#define KF_R_Y_VAR                   (1.5f * 1.5f)
 
 // bound dt for safety (not tuning)
 #define KF_MIN_DT_S                  0.02f
 #define KF_MAX_DT_S                  1.00f
 
 #define KF_GRID_MARGIN_M             0.5f	// allow measurements outside grid with margin
-#define KF_MAX_INNOVATION_M          100.0f	// innovation = measurement - prediction
+#define KF_MAX_INNOVATION_M          2.0f	// innovation = measurement - prediction
 
 #define MIN_USABLE_DIST 			0.15f
 
-#define RSSI_ALPHA 					0.15f
+#define RSSI_ALPHA 					0.125f	
 #define MIN_RSSI_DBM    			-85		// 85
 #define MAX_RSSI_DBM    			-30		// 30
 
@@ -62,7 +62,29 @@ static float matrix_A[NUM_KNOWN_NODES - 1][2];
 static float vector_B[NUM_KNOWN_NODES - 1];
 static float row_weights[NUM_KNOWN_NODES - 1];
 static int matrix_A_rows;	// curr num of active/meaningful rows in A, b, and W to use
+
 Kf2d kf2d;
+
+Kf2dConfig config = {
+	.start_x_m = KF_START_X_M,
+	.start_y_m = KF_START_Y_M,
+
+	.p0_x_var = KF_P0_X_VAR,
+	.p0_y_var = KF_P0_Y_VAR,
+	.p0_vx_var = KF_P0_VX_VAR,
+	.p0_vy_var = KF_P0_VY_VAR,
+
+	.q_accel_var = KF_Q_ACCEL_VAR,
+
+	.r_x_var = KF_R_X_VAR,
+	.r_y_var = KF_R_Y_VAR,
+
+	.grid_width_m = GRID_WIDTH_M,
+	.grid_height_m = GRID_HEIGHT_M,
+	.grid_margin_m = KF_GRID_MARGIN_M,
+
+	.max_innovation_m = KF_MAX_INNOVATION_M,
+};
 
 /**
  * Helper function to debug floats on terminal.
@@ -95,36 +117,7 @@ void printk_float(const char *label, float val)
 }
 
 void calc_kf2d_init(void) {
-	Kf2dConfig config = {
-		.start_x_m = KF_START_X_M,
-		.start_y_m = KF_START_Y_M,
-
-		.p0_x_var = KF_P0_X_VAR,
-		.p0_y_var = KF_P0_Y_VAR,
-		.p0_vx_var = KF_P0_VX_VAR,
-		.p0_vy_var = KF_P0_VY_VAR,
-
-		.q_accel_var = KF_Q_ACCEL_VAR,
-
-		.r_x_var = KF_R_X_VAR,
-		.r_y_var = KF_R_Y_VAR,
-
-		.grid_width_m = GRID_WIDTH_M,
-		.grid_height_m = GRID_HEIGHT_M,
-		.grid_margin_m = KF_GRID_MARGIN_M,
-
-		.max_innovation_m = KF_MAX_INNOVATION_M,
-	};
-
-	// while (1) {
-	// 	kf2d_init(&kf2d, &config);
-	// 	printk_float("IN CALC kf->x[0] ", kf2d.x[0]);
-	// }
-		kf2d_init(&kf2d, &config);
-		// printk_float("IN CALC kf->x[0] ", kf2d.x[0]);
-
-
-
+	kf2d_init(&kf2d, &config);
 }
 
 /**
@@ -152,13 +145,14 @@ static void rssi_to_dist(const int8_t *rssi_array)
          * Treat missing / invalid RSSI as unusable.
          * A large distance should later produce weight = 0.
          */
-        if (raw_rssi == 0 ||
-            raw_rssi < MIN_RSSI_DBM ||
-            raw_rssi > MAX_RSSI_DBM) {
+        // if (raw_rssi == 0 ||
+        //     raw_rssi < MIN_RSSI_DBM ||
+        //     raw_rssi > MAX_RSSI_DBM) {
 
-            ibeacon_nodes[i].rssi_dist = 100.0f;
-            continue;
-        }
+        //     ibeacon_nodes[i].rssi_dist = 100.0f;
+        //     continue;
+        // }
+
 
         /*
          * RSSI filtering should happen before RSSI-to-distance conversion.
@@ -369,7 +363,8 @@ static void build_weights(struct active_ibeacon_node *ref_beacon) {
 
 		if (!isfinite(ri) || ri <= 0.0f || ri > MAX_USABLE_DIST) {
 			row_weights[index] = 0.0f;
-		} else {
+		} 
+		else {
 			// if (ri < MIN_USABLE_DIST) {
 			// 	ri = MIN_USABLE_DIST;
 			// }
@@ -378,6 +373,7 @@ static void build_weights(struct active_ibeacon_node *ref_beacon) {
 			// printk("weight[%i]: ", index);
 			// printk_float("", row_weights[index]);
 		}
+		// row_weights[index] = 1.0f / (ri * ri);
 		index++;
 	}
     // k_mutex_unlock(&ibeacon_state_mutex);
@@ -512,8 +508,8 @@ static laterationOut estimate_location_ls(const int8_t *rssi_array) {
 	out.z_est = 0;
 	
 	// ===== DEBUG PRINT =====
-	printk_float("==>LSE location estimate (x):", x_est);
-	printk_float("==>LSE location estimate (y):", y_est);
+	// printk_float("==>LSE location estimate (x):", x_est);
+	// printk_float("==>LSE location estimate (y):", y_est);
 
 	// Send location to usb comms thread (THIS SHOULD NOT BE HERE AND CALLED AFTER KF2D)
 
@@ -607,8 +603,8 @@ static void calc_thread(void)
 						&kf2d
 					);
 
-					printk_float("==>KF location estimate (x):", kfLocation.x_kal);
-					printk_float("==>KF location estimate (y):", kfLocation.x_kal);
+					// printk_float("==>KF location estimate (x):", kfLocation.x_kal);
+					// printk_float("==>KF location estimate (y):", kfLocation.x_kal);
 
                     send_location(latLocation.x_est, latLocation.y_est, kfLocation.x_kal, kfLocation.y_kal, msg.rssi);
 

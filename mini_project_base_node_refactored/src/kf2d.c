@@ -1,5 +1,6 @@
 #include "kf2d.h"
 #include <string.h>
+#include <math.h>
 #include <zephyr/kernel.h>
 #include "calc.h"
 
@@ -12,6 +13,8 @@ kf2dOut calc_kf2d_step(float x_est, float y_est, Kf2d *kf2d) {
     // printk_float("IN FXN kf2d->x[0]", kf2d->x[0]);
     // printk("inside kf2d ptr = %p\n", kf2d);
     // printk_float("inside x0", kf2d->x[0]);
+
+
 
     int64_t curr_time = k_uptime_get();
     float dt;
@@ -51,7 +54,7 @@ kf2dOut calc_kf2d_step(float x_est, float y_est, Kf2d *kf2d) {
 
     dt = (curr_time - kf2d->last_update_ms) / 1000.0f;  // convert to seconds for calcs
     kf2d->last_update_ms = curr_time;
-    printk_float("dt: ", dt);
+    // printk_float("dt: ", dt);
 
     // build F (maybe do this in init? don't want to do this every step)
     F[0][0] = 1.0f;
@@ -100,10 +103,10 @@ kf2dOut calc_kf2d_step(float x_est, float y_est, Kf2d *kf2d) {
     kf2d->x[1] = y_pred;
     kf2d->x[2] = vx_pred;
     kf2d->x[3] = vy_pred;
-    printk_float("x_pred: ", kf2d->x[0]);
-    printk_float("y_pred: ", kf2d->x[1]);
-    printk_float("vx_pred: ", kf2d->x[2]);
-    printk_float("vy_pred: ", kf2d->x[3]);
+    // printk_float("x_pred: ", kf2d->x[0]);
+    // printk_float("y_pred: ", kf2d->x[1]);
+    // printk_float("vx_pred: ", kf2d->x[2]);
+    // printk_float("vy_pred: ", kf2d->x[3]);
 
 
     // reduce redundant iteration below?
@@ -164,6 +167,12 @@ kf2dOut calc_kf2d_step(float x_est, float y_est, Kf2d *kf2d) {
     S[1][0] = kf2d->P[1][0];
     S[1][1] = kf2d->P[1][1] + kf2d->config.r_y_var;
 
+    // printk("S matrix:\n");
+    // printk_float("S[0][0]", S[0][0]);
+    // printk_float("S[0][1]", S[0][1]);
+    // printk_float("S[1][0]", S[1][0]);
+    // printk_float("S[1][1]", S[1][1]);
+
     // build S^-1
     float detS = S[0][0] * S[1][1] - S[0][1] * S[1][0];
 
@@ -191,6 +200,21 @@ kf2dOut calc_kf2d_step(float x_est, float y_est, Kf2d *kf2d) {
     for (int i = 0; i < STATE_VECTOR_LEN; i++) {
         kf2d->x[i] += K[i][0] * measurement_err[0]
                 + K[i][1] * measurement_err[1];
+    }
+
+    float innovation_dist = sqrtf(
+        measurement_err[0] * measurement_err[0] +
+        measurement_err[1] * measurement_err[1]
+    );
+
+    if (innovation_dist > kf2d->config.max_innovation_m) {
+        // printk("KF rejected measurement: innovation too large\n");
+        // printk_float("innovation_dist", innovation_dist);
+
+        out.x_kal = kf2d->x[0];   // predicted x
+        out.y_kal = kf2d->x[1];   // predicted y
+
+        return out;
     }
 
     // update covariance P = (1 - KH)P_pred
@@ -224,13 +248,15 @@ kf2dOut calc_kf2d_step(float x_est, float y_est, Kf2d *kf2d) {
     return out;
 }
 
-void kf2d_init(Kf2d *kf, const Kf2dConfig *config)
+void kf2d_init(Kf2d *kf, Kf2dConfig *config)
 {
     if (kf == NULL || config == NULL) {
         return;
     }
 
     memset(kf, 0, sizeof(*kf));
+
+    kf->config = *config;
 
     // Initial state:
     // x = start_x
@@ -240,8 +266,8 @@ void kf2d_init(Kf2d *kf, const Kf2dConfig *config)
     // printk("KFD2 INIT\n");
     kf->x[0] = kf->config.start_x_m;       
     kf->x[1] = kf->config.start_y_m;        
-    kf->x[2] = 0.0f;
-    kf->x[3] = 0.0f;
+    kf->x[2] = 0.0f;    // initial vx = 0
+    kf->x[3] = 0.0f;    // initial vy = 0
     // printk_float("IN INIT kf->x[0] ", kf->x[0]);
 
 
