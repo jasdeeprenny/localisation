@@ -55,9 +55,6 @@ static int ibeacon_add(const struct shell *sh, size_t argc, char **argv) {
 
     /* add node to back of linked list */
     sys_dlist_append(&active_ibeacons, &ibeacon_nodes[index].link); // add node to back of linked list
-
-    /* rebuild matrix A */
-    build_matrix_A();
     
     k_mutex_unlock(&ibeacon_state_mutex);
 
@@ -94,8 +91,6 @@ static int ibeacon_remove(const struct shell *sh, size_t argc, char **argv) {
     if (sys_dnode_is_linked(&ibeacon_nodes[index].link)) {
 
         sys_dlist_remove(&ibeacon_nodes[index].link);
-
-        build_matrix_A();
 
         shell_print(sh, "Removed ibeacon %c", id);
 

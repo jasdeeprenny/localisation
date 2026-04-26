@@ -19,9 +19,11 @@
 #define GRID_WIDTH_M                 3.4f
 #define GRID_HEIGHT_M                8.3f
 
+// starting position
 #define KF_START_X_M                 0.3f
 #define KF_START_Y_M                 1.0f
 
+// uncertainty about startup x, y, vx, vy (variance)
 #define KF_P0_X_VAR                  (0.10f * 0.10f)
 #define KF_P0_Y_VAR                  (0.10f * 0.10f)
 #define KF_P0_VX_VAR                 (1.00f * 1.00f)
@@ -34,15 +36,16 @@
 // Smaller = smoother, more lag.
 #define KF_Q_ACCEL_VAR               1.0f
 
-// Replace this once i measure multilat error
+// measurement position variance
 #define KF_R_X_VAR                   (0.1f * 0.1f)
 #define KF_R_Y_VAR                   (0.1f * 0.1f)
 
+// bound dt for safety (not tuning)
 #define KF_MIN_DT_S                  0.02f
 #define KF_MAX_DT_S                  1.00f
 
-#define KF_GRID_MARGIN_M             0.5f
-#define KF_MAX_INNOVATION_M          2.0f
+#define KF_GRID_MARGIN_M             0.5f	// allow measurements outside grid with margin
+#define KF_MAX_INNOVATION_M          100.0f	// innovation = measurement - prediction
 
 #define MIN_USABLE_DIST 			0.15f
 
@@ -515,11 +518,6 @@ static laterationOut estimate_location_ls(const int8_t *rssi_array) {
 	// Send location to usb comms thread (THIS SHOULD NOT BE HERE AND CALLED AFTER KF2D)
 
 	return out;
-}
-
-static float squaref(float x)
-{
-    return x * x;
 }
 
 /**
