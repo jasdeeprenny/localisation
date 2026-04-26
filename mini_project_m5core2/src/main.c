@@ -112,7 +112,7 @@ static void show_xy_mode(double px, double py, double px_k, double py_k)
     char xy_str[128];
 
     snprintf(xy_str, sizeof(xy_str),
-            "#ffff00 X: %d.%02d m | Y: %d.%02d m# | X_k: %d.%02d m | Y_k: %d.%02d m",
+            "#ffff00 X: %d.%02d m | Y: %d.%02d m# | Xk: %d.%02d m | Yk: %d.%02d m",
             (int)px, abs((int)(px * 100) % 100),
             (int)py, abs((int)(py * 100) % 100),
             (int)px_k, abs((int)(px_k * 100) % 100),
@@ -378,7 +378,7 @@ static void udp_receive_loop(void)
                    (int)py_k, abs((int)(py_k * 1000) % 1000));
 
             lv_obj_set_pos(dot, coord_to_screen_x(py), coord_to_screen_y(px));
-            lv_obj_set_pos(dot, coord_to_screen_x(py_k), coord_to_screen_y(px_k));
+            lv_obj_set_pos(dot_k, coord_to_screen_x(py_k), coord_to_screen_y(px_k));
             show_xy_mode(px, py, px_k, py_k);
         } else {
             printk("[SNIFFER] %s:%u -> %s\n", src_ip, src_port, buf);
@@ -449,7 +449,7 @@ int main(void)
     lv_obj_set_pos(dot_k, coord_to_screen_x(0.0), coord_to_screen_y(0.0));
 
     label_mode = lv_label_create(screen);
-    lv_label_set_text(label_mode, "#ffff00 X: -- m | Y: -- m# | X_k: -- m | Y_k: -- m");
+    lv_label_set_text(label_mode, "#ffff00 X: -- m | Y: -- m# | Xk: -- m | Yk: -- m");
     lv_label_set_recolor(label_mode, true);
     lv_obj_set_style_text_color(label_mode, lv_color_make(255, 0, 0), 0);
     lv_obj_set_width(label_mode, 300);
