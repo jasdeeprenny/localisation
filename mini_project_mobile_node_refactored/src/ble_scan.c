@@ -13,7 +13,7 @@
 
 #define STACKSIZE 2048
 #define PRIORITY 7
-#define AGGREGATION_TIME_MS 500
+#define AGGREGATION_TIME_MS 200
 
 struct static_node {
     const char *name;
