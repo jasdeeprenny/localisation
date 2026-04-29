@@ -110,6 +110,23 @@ class M5Client:
             self.sock.sendto(payload.encode(), self.addr)
         except OSError as e:
             print("M5 send error:", e)
+    
+    def send_sniffer(self, name, mac, major, minor, rssi):
+        if not self.enabled:
+            return
+        
+        payload = json.dumps({
+            "name": name,
+            "mac_addr": mac,
+            "major": major,
+            "minor": minor,
+            "rssi": rssi
+        })
+
+        try:
+            self.sock.sendto(payload.encode(), self.addr)
+        except OSError as e:
+            print("M5 sniffer send error:", e)
 
 class GUI:
     def __init__(self, root, serial_port, m5_client=None, dashboard=None):
@@ -320,6 +337,9 @@ class GUI:
         else:
             row_id = self.sniffer_table.insert("", "end", values=values)
             self.sniffer_rows[name] = row_id
+        
+        if self.m5:
+            self.m5.send_sniffer(name, mac, major, minor, rssi)
             
     def connect_serial(self):
         try:
